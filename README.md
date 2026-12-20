@@ -41,3 +41,26 @@ flowchart TB
 
     API <--> DB[("PostgreSQL")]
 ```
+
+## Agentic Flow
+
+``` mermaid
+sequenceDiagram
+    actor User
+    participant API as FastAPI
+    participant DI as Document Intelligence Agent
+    participant LG as LangGraph Coordinator
+    participant CP as Care Planning Agent
+    participant VA as Validation Agent
+
+    User->>API: Upload healthcare documents
+    API->>DI: Extract document information
+    DI-->>LG: Structured patient data + sources
+    LG->>CP: Request draft care plan
+    CP-->>LG: Proposed care plan
+    LG->>VA: Validate facts and references
+    VA-->>LG: Validation results
+    LG-->>API: Verified draft + warnings
+    API-->>User: Care plan for clinician review
+
+```
