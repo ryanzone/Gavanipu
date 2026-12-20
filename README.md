@@ -1,14 +1,15 @@
 
 # Gavanipu – System Architecture
 
-## 1. High-Level Architecture
+## High-Level Architecture
 
 ```mermaid
 flowchart TB
     U["User / Patient"] --> UI["Gavanipu Frontend"]
     UI --> API["FastAPI Backend"]
     API --> ING["Document Ingestion"]
-    ING --> DI["Document Intelligence Agent"]
+    ING --> PARSE["PDF / Image Parser"]
+    PARSE --> DI["Document Intelligence Agent"]
 
     subgraph CORE["LangGraph Agentic AI System"]
         CO["Central Coordinator"]
@@ -25,9 +26,9 @@ flowchart TB
     end
 
     subgraph LLM["LLM Infrastructure"]
-        Q["Qwen / Llama"]
+        MODEL["Qwen / Llama"]
         INF["Ollama / vLLM"]
-        Q --> INF
+        MODEL --> INF
     end
 
     DI <--> INF
@@ -39,5 +40,4 @@ flowchart TB
     OUT --> API
 
     API <--> DB[("PostgreSQL")]
-</mermaid>
 ```
