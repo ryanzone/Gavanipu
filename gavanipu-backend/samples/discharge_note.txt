@@ -1,0 +1,18 @@
+DISCHARGE SUMMARY (FICTIONAL SAMPLE - NOT A REAL PATIENT)
+
+Patient: Sample Patient, 54
+Allergies: Penicillin (rash)
+Result: HbA1c 8.1%
+
+Medications
+- Metformin 500 mg twice daily, with food.
+
+Follow-up
+- Return to the diabetes clinic on 12 January 2027.
+- Get a fasting blood sugar test before that visit.
+
+Advice
+- Walk for 30 minutes on most days.
+- Reduce sweets as appropriate.
+- Go to the emergency department immediately if you have chest pain,
+  confusion or trouble breathing.
