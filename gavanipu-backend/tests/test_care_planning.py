@@ -35,7 +35,7 @@ def test_rejects_uncited_tasks():
     assert [t.title for t in update["plan"].tasks] == ["good"]
     assert update["rejected_tasks"] == ["none", "unknown"]
     assert [i.task_title for i in update["plan"].timeline] == ["good"]
-    assert len(update["flags"]) == 2
+    assert len(update["flags"]) == 3  # two rejections and i2 left without a task
 
 
 def test_missing_date_stays_empty():
@@ -55,7 +55,7 @@ def test_invented_dates_are_removed():
 
 def test_retry_replaces_rejections():
     before = state(rejected_tasks=["x"], flags=["Task rejected, cites no known instruction: x", "keep"], plan_attempts=1)
-    update = run_planning(before, FakeClient([plan([task("good", ["i1"])])]), "m")
+    update = run_planning(before, FakeClient([plan([task("good", ["i1", "i2"])])]), "m")
     assert update["rejected_tasks"] == []
     assert update["flags"] == ["keep"]
     assert update["plan_attempts"] == 2
@@ -73,3 +73,42 @@ def test_failure():
     assert update.get("plan") is None
     assert update["plan_attempts"] == 1
     assert "boom" in update["errors"][-1]
+
+
+def medication_state():
+    item = Instruction(id="i1", type="medication", text="Metformin", when="twice daily",
+                       source_doc="d1", quote="Metformin", ambiguity=None)
+    return AgentState(profile=PatientProfile(), documents=[], instructions=[item])
+
+
+def test_instruction_without_a_task_is_flagged_and_cleared_on_retry():
+    update = run_planning(state(), FakeClient([plan([task("see", ["i1"])])]), "m")
+    assert update["flags"] == ["No task covers i2: Rest"]
+    retry = run_planning(state(flags=update["flags"]), FakeClient([plan([task("a", ["i1", "i2"])])]), "m")
+    assert retry["flags"] == []
+
+
+def test_reworded_date_becomes_the_stated_one():
+    update = run_planning(state(), FakeClient([plan([task("see", ["i1"], due="on 5 January")])]), "m")
+    assert update["plan"].tasks[0].due == "5 January"
+
+
+def test_unmatched_date_is_flagged():
+    update = run_planning(state(), FakeClient([plan([task("rest", ["i2"], due="9 March")])]), "m")
+    assert any("9 March" in f for f in update["flags"])
+
+
+def test_timeline_cannot_show_another_tasks_date():
+    both = AgentState(profile=PatientProfile(), documents=[], instructions=[
+        instruction("i1", "Visit", "12 January"), instruction("i2", "Blood test", "5 January")])
+    reply = plan(
+        [task("Visit", ["i1"], "12 January"), task("Test", ["i2"], "5 January")],
+        [TimelineItem(when="12 January", task_title="Test"), TimelineItem(when="5 January", task_title="Visit")],
+    )
+    timeline = run_planning(both, FakeClient([reply]), "m")["plan"].timeline
+    assert [(i.task_title, i.when) for i in timeline] == [("Test", "5 January"), ("Visit", "12 January")]
+
+
+def test_medication_description_states_the_frequency():
+    update = run_planning(medication_state(), FakeClient([plan([task("Metformin", ["i1"])])]), "m")
+    assert "twice daily" in update["plan"].tasks[0].description

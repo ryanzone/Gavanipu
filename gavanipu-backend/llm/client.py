@@ -1,4 +1,5 @@
 """One call to LM Studio that returns a validated Pydantic object."""
+import json
 from typing import TypeVar
 
 import requests
@@ -19,8 +20,10 @@ class LLMClient:
         self.settings = settings
 
     def structured(self, model: str, system: str, user: str, schema: type[T]) -> T:
-        # Rough estimate of 4 characters per token. Non-English text uses more.
-        needed = len(system + user) // 4 + self.settings.max_tokens
+        # Deliberately high estimate: 3 ASCII characters per token, 1 otherwise.
+        text = system + user + json.dumps(schema.model_json_schema())
+        ascii_count = sum(c.isascii() for c in text)
+        needed = ascii_count // 3 + len(text) - ascii_count + self.settings.max_tokens
         if needed > self.settings.context_tokens:
             raise LLMError(
                 f"Input too long: about {needed} tokens needed, "
@@ -47,20 +50,22 @@ class LLMClient:
         }
 
         for attempt in (1, 2):
-            choice = self._post(payload)
-            if choice.get("finish_reason") == "length":
+            content, finish = self._post(payload)
+            if finish == "length":
                 raise LLMError("The model reply was cut off at the token limit.")
             try:
-                return schema.model_validate_json(choice["message"].get("content") or "")
+                return schema.model_validate_json(content)
             except ValidationError as error:
                 if attempt == 2:
                     raise LLMError(f"The model returned invalid JSON twice: {error}") from error
 
-    def _post(self, payload: dict) -> dict:
+    def _post(self, payload: dict) -> tuple[str, str | None]:
         url = f"{self.settings.base_url}/chat/completions"
         try:
             response = requests.post(url, json=payload, timeout=TIMEOUT_SECONDS)
             response.raise_for_status()
-            return response.json()["choices"][0]
-        except (requests.RequestException, ValueError, KeyError, IndexError) as error:
+            choice = response.json()["choices"][0]
+            return choice["message"].get("content") or "", choice.get("finish_reason")
+        except (requests.RequestException, ValueError, KeyError, IndexError,
+                TypeError, AttributeError) as error:
             raise LLMError(f"LM Studio request to {url} failed: {error}") from error

@@ -62,3 +62,24 @@ def test_failure():
     assert update["extracted"] is False
     assert update["extract_attempts"] == 1
     assert "boom" in update["errors"][-1]
+
+
+def test_quote_cannot_start_or_end_inside_a_number():
+    assert not quote_in_document("5 mg daily", "Take 15 mg daily")
+    assert not quote_in_document("5 mg daily", "Take 2.5 mg daily")
+    assert not quote_in_document("Take 1", "Take 10 mg")
+    assert quote_in_document("15 mg daily", "Take 15 mg daily.")
+
+
+def test_blank_document_among_others_is_flagged():
+    both = AgentState(profile=PatientProfile(), documents=[
+        Document(id="d1", text=TEXT), Document(id="page2", text=" \n")])
+    update = run_extraction(both, FakeClient([extraction(instruction())]), "m")
+    assert any("page2" in f for f in update["flags"])
+
+
+def test_unstated_when_is_removed_and_flagged():
+    item = instruction().model_copy(update={"when": "3 March"})
+    update = run_extraction(state(), FakeClient([extraction(item)]), "m")
+    assert update["instructions"][0].when is None
+    assert any("3 March" in f for f in update["flags"])

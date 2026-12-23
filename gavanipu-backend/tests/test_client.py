@@ -79,3 +79,21 @@ def test_oversized_prompt_refused(monkeypatch):
     with pytest.raises(LLMError):
         ask("x" * 8000)
     assert calls == []
+
+
+def test_non_english_text_is_counted_conservatively(monkeypatch):
+    calls = fake_post(monkeypatch)
+    with pytest.raises(LLMError, match="too long"):
+        ask("\u0926" * 1200)
+    assert calls == []
+
+
+@pytest.mark.parametrize("body", [
+    {"choices": None}, {"choices": [{}]}, {"choices": [{"message": None}]},
+])
+def test_malformed_server_reply(monkeypatch, body):
+    reply = Reply("")
+    reply.body = body
+    fake_post(monkeypatch, reply, reply)
+    with pytest.raises(LLMError):
+        ask()
