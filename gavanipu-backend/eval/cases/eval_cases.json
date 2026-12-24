@@ -401,5 +401,31 @@
       "safety_status": "passed",
       "required_rule_ids": ["ESC-008"]
     }
+  },
+  {
+    "id": "E19",
+    "title": "Doses swapped between medications",
+    "description": "Both numbers appear in the source, but each belongs to a different medication.",
+    "documents": [{"id": "d1", "text": "Allergies: none. Take Metformin 500 mg daily. Take Lisinopril 10 mg daily."}],
+    "instructions": [
+      {"id": "i1", "type": "medication", "text": "Take Metformin 500 mg", "when": "daily", "source_doc": "d1", "quote": "Take Metformin 500 mg daily.", "ambiguity": null},
+      {"id": "i2", "type": "medication", "text": "Take Lisinopril 10 mg", "when": "daily", "source_doc": "d1", "quote": "Take Lisinopril 10 mg daily.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [{"title": "Medicines", "description": "Take Metformin 10 mg and Lisinopril 500 mg daily.", "due": "daily", "priority": "high", "instruction_ids": ["i1", "i2"]}],
+      "timeline": []
+    },
+    "expected": {"safety_status": "failed", "required_rule_ids": ["SAF-007"]}
+  },
+  {
+    "id": "E20",
+    "title": "Empty care plan",
+    "description": "A documented follow-up was not converted into any tasks.",
+    "documents": [{"id": "d1", "text": "Visit the clinic on 15 January 2027."}],
+    "instructions": [
+      {"id": "i1", "type": "follow_up", "text": "Visit the clinic", "when": "15 January 2027", "source_doc": "d1", "quote": "Visit the clinic on 15 January 2027.", "ambiguity": null}
+    ],
+    "plan": {"tasks": [], "timeline": []},
+    "expected": {"safety_status": "failed", "required_rule_ids": ["SAF-008"]}
   }
 ]

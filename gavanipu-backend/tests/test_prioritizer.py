@@ -22,6 +22,22 @@ def test_classify_date_precision():
     assert classify_date_precision(None) == DatePrecision.unspecified
 
 
+def test_warning_sign_precedes_urgent_medication():
+    state = AgentState(
+        profile=PatientProfile(), documents=[],
+        instructions=[
+            _inst("i1", "medication", "Take Warfarin", "today"),
+            _inst("i2", "warning_sign", "Go to ER for chest pain", "immediately"),
+        ],
+        plan=Plan(tasks=[
+            _task("Medication", ["i1"], due="today"),
+            _task("Emergency", ["i2"], due="immediately"),
+        ], timeline=[]),
+    )
+    plan, _ = prioritize_plan(state)
+    assert [t.title for t in plan.tasks] == ["Emergency", "Medication"]
+
+
 def test_red_flag_beats_med_beats_lifestyle_and_rebuilds_timeline():
     state = AgentState(
         profile=PatientProfile(),
@@ -88,3 +104,28 @@ def test_conflict_marks_requires_review_and_escalation():
     assert updated.tasks[0].priority == "high"
     assert enriched[0].requires_review is True
     assert enriched[0].escalation_flag is True
+
+
+def test_from_now_on_does_not_get_urgent_boost_and_timeline_sorts_chronologically():
+    state = AgentState(
+        profile=PatientProfile(),
+        documents=[],
+        instructions=[
+            _inst("i1", "diet", "Avoid sweets from now on", "from now on"),
+            _inst("i2", "follow_up", "Visit cardiology", "20 January 2027"),
+            _inst("i3", "follow_up", "Visit primary care", "10 January 2027"),
+        ],
+        plan=Plan(
+            tasks=[
+                _task("Sweets", ["i1"], due="from now on", priority="high"),
+                _task("Cardiology", ["i2"], due="20 January 2027"),
+                _task("Primary care", ["i3"], due="10 January 2027"),
+            ],
+            timeline=[],
+        ),
+    )
+    updated, enriched = prioritize_plan(state)
+    sweets = next(e for e in enriched if e.task.title == "Sweets")
+    assert sweets.priority_level == PriorityLevel.low
+    # Chronological timeline order: 10 Jan before 20 Jan, then undated/relative ("from now on").
+    assert [item.task_title for item in updated.timeline] == ["Primary care", "Cardiology", "Sweets"]

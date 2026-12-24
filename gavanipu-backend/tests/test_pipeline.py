@@ -6,6 +6,9 @@ from llm.config import Settings
 from pipeline import run_pipeline
 from schemas.patient import Document, PatientProfile
 from tests.fakes import FakeClient
+from graph.state import AgentState
+from pipeline import _status
+from schemas.care_plan import Plan
 
 SETTINGS = Settings("http://x/v1", "m", "m", "m", 0.0, 100, 1000)
 DOCS = [Document(id="d1", text="See the doctor on 5 January.")]
@@ -33,6 +36,10 @@ def run(replies, documents=DOCS):
 def test_happy_path():
     result, _ = run([extraction(), GO, PLAN])
     assert result.status == "unverified"
+    assert result.safety_report is not None
+    assert result.safety_report.status == "passed"
+    assert result.safety_report.enriched_tasks[0].task.title == "Visit"
+    assert result.model_dump(mode="json")["safety_report"]["status"] == "passed"
     assert [t.title for t in result.tasks] == ["Visit"]
     moves = [line.split()[1].rstrip(":") for line in result.trace]
     assert moves == ["extract", "plan", "verify", "safety", "finish"]
@@ -58,6 +65,21 @@ def test_server_down():
 def test_duplicate_document_ids():
     with pytest.raises(ValueError):
         run([], DOCS + DOCS)
+
+
+def test_finished_state_with_errors_or_missing_plan_needs_review():
+    state = AgentState(profile=PatientProfile(), documents=DOCS,
+                       verification="passed", safety="passed", next_move="finish")
+    assert _status(state) == "needs_review"
+    result, _ = run([extraction(), GO, PLAN])
+    assert result.status == "unverified"
+    completed = state.model_copy(update={
+        "instructions": result.instructions,
+        "plan": Plan(tasks=result.tasks, timeline=result.timeline),
+    })
+    assert _status(completed) == "verified"
+    assert _status(completed.model_copy(update={"errors": ["Planning failed"]})) == "needs_review"
+    assert _status(completed.model_copy(update={"rejected_tasks": ["Rejected"]})) == "needs_review"
 
 
 @pytest.mark.parametrize("outcome, status", [("passed", "verified"), ("failed", "needs_review")])

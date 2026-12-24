@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from graph.state import AgentState
 from schemas.care_plan import Instruction, InstructionType, Task
-from workflow.prioritizer import EXACT_DATE_RE, RELATIVE_DATE_RE
+from workflow.prioritizer import EXACT_DATE_RE, SCHEDULING_RELATIVE_RE, parse_timeline_date
 
 MED_ACTION_RE = re.compile(
     r"\b(?P<action>stop|discontinue|hold|pause|avoid|start|begin|initiate|continue|resume|keep\s+taking|"
@@ -14,13 +14,35 @@ MED_ACTION_RE = re.compile(
     re.IGNORECASE,
 )
 DOSE_RE = re.compile(
-    r"\b(?P<amount>\d+(?:\.\d+)?)\s*(?P<unit>mg|mcg|µg|ug|g|ml|units?|iu)\b",
+    r"\b(?P<amount>\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(?P<unit>mg|mcg|µg|ug|g|ml|units?|iu)\b",
     re.IGNORECASE,
 )
 DRUG_NAME_RE = re.compile(
-    r"\b([a-z][a-z\-]{2,}(?:\s+[a-z]{3,})?)\s+\d+(?:\.\d+)?\s*(?:mg|mcg|µg|ug|g|ml|units?|iu)\b",
+    r"\b([a-z][a-z\-]{2,}(?:\s+[a-z]{3,})?)\s+(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(?:mg|mcg|µg|ug|g|ml|units?|iu)\b",
     re.IGNORECASE,
 )
+DRUG_STOPWORDS = {
+    "take", "use", "give", "dose", "about", "total", "daily", "only",
+    "to", "of", "at", "by", "for", "from", "with", "without", "over", "under",
+    "above", "below", "less", "more", "than", "around", "up", "per", "into",
+    "or", "and", "as", "on", "in", "is", "are", "was", "be", "the", "a", "an",
+    "eat", "drink", "add", "limit", "reduce", "avoid", "keep", "consume", "stay",
+    "water", "fluid", "fluids", "salt", "sodium", "sugar", "fiber", "fibre",
+    "protein", "carbs", "calories", "fat", "weight", "blood", "tablet", "tablets",
+    "capsule", "capsules", "pill", "pills", "drop", "drops", "twice", "once",
+    "every", "each", "max", "maximum", "min", "minimum", "target", "goal", "range",
+    "approximately", "approx", "least", "most", "still", "need", "needs", "your",
+}
+DOCTOR_NAME_RE = re.compile(
+    r"\b(?P<prefix>(?i:dr\.?|doctor))\s+(?:[a-zA-Z]\.\s*)?(?P<surname>[a-zA-Z][a-zA-Z\-']+)\b",
+)
+_NOT_DOCTOR_NAMES = {
+    "at", "on", "in", "for", "about", "today", "tomorrow", "next", "before", "after",
+    "to", "and", "or", "the", "visit", "office", "clinic", "soon", "as", "if", "when",
+    "is", "will", "should", "may", "follow", "again", "every", "who", "with", "within",
+    "once", "twice", "says", "said", "told", "gave", "recommended", "prescribed",
+    "reviewed", "first", "later", "immediately", "regularly", "directly",
+}
 KNOWN_DRUGS = {
     "metformin", "lisinopril", "amlodipine", "atorvastatin", "simvastatin", "aspirin",
     "ibuprofen", "naproxen", "diclofenac", "acetaminophen", "paracetamol", "warfarin",
@@ -35,12 +57,12 @@ NEGATIVE_ACTIONS = {"stop", "discontinue", "hold", "pause", "avoid"}
 POSITIVE_ACTIONS = {"start", "begin", "initiate", "continue", "resume", "keep taking"}
 
 LAB_TERM_RE = re.compile(r"\b(hba1c|a1c|inr|creatinine|egfr|potassium|sodium|hemoglobin|wbc|troponin|bnp|tsh)\b", re.IGNORECASE)
-LAB_VALUE_RE = re.compile(
-    r"\b(?:hba1c|a1c|inr|creatinine|egfr|potassium|sodium|hemoglobin|wbc|troponin|bnp|tsh)\s*(?:is|of|:|=)?\s*\d+(?:\.\d+)?\s*%?",
+ALLERGY_HEADER_RE = re.compile(r"\ballerg(?:y|ies)\b", re.IGNORECASE)
+RESULT_LINE_RE = re.compile(r"\b(?:lab\s+results?|results?|labs?)\s*:\s*(.+)", re.IGNORECASE)
+NSAID_AVOID_RE = re.compile(
+    r"\b(?:avoid|no|stop|do\s+not\s+take|don't\s+take|never\s+take)\s+nsaids?\b",
     re.IGNORECASE,
 )
-ALLERGY_HEADER_RE = re.compile(r"\ballerg(?:y|ies)\b", re.IGNORECASE)
-RESULT_LINE_RE = re.compile(r"\bresults?\s*:\s*(.+)", re.IGNORECASE)
 CLINIC_WORD_RE = re.compile(
     r"\b(?:(?P<modifier>[a-z]+)\s+)?(?P<role>clinic|doctor|dr\.?|physician|specialist|cardiolog\w*|diabet\w*|endocrin\w*|nephrol\w*|neurolog\w*|pcp|gp|primary\s+care|hospital|ward|department|nurse)\b",
     re.IGNORECASE,
@@ -75,35 +97,67 @@ def _norm_unit(unit: str) -> str:
     return u
 
 
-def _extract_doses(text: str) -> set[tuple[str, str]]:
+_NEG_ACTION_PREFIX_RE = re.compile(r"\b(?:do\s+not|don't|never)\s+(?:ever\s+)?$", re.IGNORECASE)
+_NEG_TAKE_RE = re.compile(r"\b(?:do\s+not|don't|never)\s+(?:ever\s+)?(?:take|use)\b", re.IGNORECASE)
+
+
+def extract_doses(text: str) -> set[tuple[str, str]]:
     found = set()
     for match in DOSE_RE.finditer(text):
-        amount = match.group("amount").rstrip("0").rstrip(".") if "." in match.group("amount") else match.group("amount")
+        raw_amount = match.group("amount").replace(",", "")
+        amount = raw_amount.rstrip("0").rstrip(".") if "." in raw_amount else raw_amount
         found.add((amount, _norm_unit(match.group("unit"))))
     return found
 
 
-def _extract_drug_names(text: str) -> set[str]:
+def canonical_dose_key(dose: tuple[str, str]) -> tuple[str, str]:
+    """Normalize equivalent mass units (g, mg, mcg) for conflict comparison."""
+    amount_str, unit = dose
+    try:
+        val = float(amount_str)
+    except ValueError:
+        return dose
+    if unit == "g":
+        mg = val * 1000.0
+    elif unit == "mcg":
+        mg = val / 1000.0
+    elif unit == "mg":
+        mg = val
+    else:
+        return dose
+    norm = f"{mg:.6f}".rstrip("0").rstrip(".")
+    return (norm, "mg")
+
+
+def extract_drug_names(text: str) -> set[str]:
     lower = text.lower()
     found = {drug for drug in KNOWN_DRUGS if re.search(rf"\b{re.escape(drug)}\b", lower)}
     for match in DRUG_NAME_RE.finditer(text):
         candidate = match.group(1).strip().lower().split()[-1]
-        if candidate not in {"take", "use", "give", "dose", "about", "total", "daily", "only"}:
+        if candidate not in DRUG_STOPWORDS and len(candidate) >= 3:
             found.add(candidate)
     return found
 
 
 def _action_polarity(text: str) -> set[str]:
-    actions = {re.sub(r"\s+", " ", m.group("action").lower()) for m in MED_ACTION_RE.finditer(text)}
     polarity = set()
-    if actions & NEGATIVE_ACTIONS:
+    for match in MED_ACTION_RE.finditer(text):
+        action = re.sub(r"\s+", " ", match.group("action").lower())
+        prefix = text[max(0, match.start() - 25):match.start()]
+        negated = bool(_NEG_ACTION_PREFIX_RE.search(prefix))
+        if action in NEGATIVE_ACTIONS:
+            polarity.add("positive" if negated else "negative")
+        elif action in POSITIVE_ACTIONS:
+            polarity.add("negative" if negated else "positive")
+    if _NEG_TAKE_RE.search(text):
         polarity.add("negative")
-    if actions & POSITIVE_ACTIONS:
-        polarity.add("positive")
     return polarity
 
 
 def _norm_date(text: str) -> str:
+    parsed = parse_timeline_date(text)
+    if parsed is not None:
+        return parsed.isoformat()
     return re.sub(r"[\s,]+", " ", text.strip().lower())
 
 
@@ -118,10 +172,10 @@ def _check_medication_contradictions(instructions: list[Instruction]) -> list[di
 
     for inst in instructions:
         text = f"{inst.text} {inst.quote}"
-        drugs = _extract_drug_names(text)
+        drugs = extract_drug_names(text)
         for drug in drugs:
             by_drug[drug].append(inst)
-        if re.search(r"\bavoid\s+nsaids?\b|\bno\s+nsaids?\b|\bstop\s+nsaids?\b", text, re.IGNORECASE):
+        if NSAID_AVOID_RE.search(text):
             nsaid_avoid.append(inst)
 
     # Stop/hold/avoid vs start/continue and dose mismatches on the same drug.
@@ -140,12 +194,15 @@ def _check_medication_contradictions(instructions: list[Instruction]) -> list[di
             })
 
         dose_map: dict[tuple[str, str], list[Instruction]] = defaultdict(list)
+        dose_display: dict[tuple[str, str], str] = {}
         for item in items:
-            for dose in _extract_doses(f"{item.text} {item.quote}"):
-                dose_map[dose].append(item)
+            for dose in extract_doses(f"{item.text} {item.quote}"):
+                key = canonical_dose_key(dose)
+                dose_map[key].append(item)
+                dose_display.setdefault(key, f"{dose[0]} {dose[1]}")
         if len(dose_map) > 1:
             ids = sorted({i.id for group in dose_map.values() for i in group if i.id})
-            dose_labels = ", ".join(f"{amt} {unit}" for amt, unit in sorted(dose_map.keys()))
+            dose_labels = ", ".join(dose_display[k] for k in sorted(dose_map.keys()))
             issues.append({
                 "kind": "medication_dose_conflict",
                 "ids": ids,
@@ -170,6 +227,13 @@ def _check_medication_contradictions(instructions: list[Instruction]) -> list[di
 
 
 def _clinic_key(text: str) -> str | None:
+    doc_match = DOCTOR_NAME_RE.search(text)
+    if doc_match:
+        prefix = doc_match.group("prefix").lower().rstrip(".")
+        surname_raw = doc_match.group("surname")
+        surname = surname_raw.lower().rstrip(".")
+        if surname not in _NOT_DOCTOR_NAMES and (prefix == "dr" or surname_raw[0].isupper()):
+            return f"dr {surname}"
     match = CLINIC_WORD_RE.search(text)
     if not match:
         return None
@@ -208,7 +272,6 @@ def _check_followup_date_conflicts(instructions: list[Instruction]) -> list[dict
 def analyze_consistency(state: AgentState) -> ConsistencyFindings:
     findings = ConsistencyFindings()
     by_id = {i.id: i for i in state.instructions}
-    docs_by_id = {d.id: d.text for d in state.documents}
     all_doc_text = "\n".join(d.text for d in state.documents)
 
     # 1. Coverage and orphan tasks.
@@ -248,7 +311,7 @@ def analyze_consistency(state: AgentState) -> ConsistencyFindings:
         else:
             source_text = all_doc_text
         source_dates = _extract_dates(source_text)
-        task_dates = _extract_dates(f"{task.due or ''} {task.description}")
+        task_dates = _extract_dates(f"{task.title} {task.due or ''} {task.description}")
         invented = sorted(task_dates - source_dates)
         if invented and (cited or all_doc_text.strip()):
             findings.unsupported_dates.append({
@@ -260,7 +323,8 @@ def analyze_consistency(state: AgentState) -> ConsistencyFindings:
             })
 
         timing_blob = " ".join(filter(None, [task.due] + [i.when for i in cited]))
-        if RELATIVE_DATE_RE.search(timing_blob) and not _extract_dates(task.due or ""):
+        is_warning_only = bool(cited) and all(i.type == InstructionType.warning_sign for i in cited)
+        if not is_warning_only and SCHEDULING_RELATIVE_RE.search(timing_blob) and not _extract_dates(task.due or ""):
             findings.relative_dates.append({
                 "task_title": task.title,
                 "ids": list(task.instruction_ids),
@@ -298,12 +362,19 @@ def analyze_consistency(state: AgentState) -> ConsistencyFindings:
     for inst in state.instructions:
         if inst.type == InstructionType.test:
             if re.search(r"\breview\b|\bcheck\s+result\b|\bdiscuss\b", inst.text, re.IGNORECASE):
-                if LAB_TERM_RE.search(inst.text) and not LAB_VALUE_RE.search(f"{inst.text} {all_doc_text}"):
-                    findings.missing_info.append({
-                        "code": "ESC-003",
-                        "ids": [inst.id],
-                        "message": f"Instruction references a lab result without a recorded value ({inst.id}).",
-                    })
+                lab_hits = [m.group(0) for m in LAB_TERM_RE.finditer(inst.text)]
+                search_blob = f"{inst.text} {all_doc_text}"
+                for lab_term in dict.fromkeys(t.lower() for t in lab_hits):
+                    term_val_re = re.compile(
+                        rf"\b{re.escape(lab_term)}\s*(?:is|of|:|=)?\s*\d+(?:\.\d+)?\s*%?",
+                        re.IGNORECASE,
+                    )
+                    if not term_val_re.search(search_blob):
+                        findings.missing_info.append({
+                            "code": "ESC-003",
+                            "ids": [inst.id],
+                            "message": f"Instruction references lab '{lab_term}' without a recorded value ({inst.id}).",
+                        })
         if inst.type == InstructionType.follow_up:
             has_clinic = bool(CLINIC_WORD_RE.search(f"{inst.text} {inst.quote}"))
             has_when = bool(inst.when and inst.when.strip())

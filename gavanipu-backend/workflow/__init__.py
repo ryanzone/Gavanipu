@@ -10,7 +10,16 @@ from workflow.contracts import (
     Severity,
     TaskCategory,
 )
-from workflow.pipeline import run_safety, safety_node
+
+
+def run_safety(state):
+    from workflow.pipeline import run_safety as run
+    return run(state)
+
+
+def safety_node(state):
+    from workflow.pipeline import safety_node as run
+    return run(state)
 
 __all__ = [
     "DatePrecision",

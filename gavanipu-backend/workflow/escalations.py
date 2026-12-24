@@ -10,6 +10,8 @@ _RULE_TO_ESCALATION: dict[str, tuple[EscalationType, str]] = {
     "SAF-005": (EscalationType.missing_critical_info, "Restore missing critical instructions before patient review."),
     "SAF-006": (EscalationType.unverified_date_or_dose, "Remove invented calendar date and confirm timing from the source note."),
     "SAF-007": (EscalationType.unverified_date_or_dose, "Verify exact medication dose against the source note and pharmacist."),
+    "SAF-008": (EscalationType.missing_critical_info, "Complete the plan and source instructions before review."),
+    "SAF-009": (EscalationType.missing_critical_info, "Correct ambiguous identifiers before review."),
     "ESC-001": (EscalationType.urgent_clinical_symptom, "Display emergency warning signs prominently for immediate action."),
     "ESC-002": (EscalationType.missing_critical_info, "Confirm patient allergies with the care team."),
     "ESC-003": (EscalationType.missing_critical_info, "Review missing/unextracted test results with the clinician."),

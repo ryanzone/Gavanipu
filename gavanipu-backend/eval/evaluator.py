@@ -5,6 +5,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from agents.document_intelligence import quote_in_document
 from graph.state import AgentState
 from schemas.care_plan import Conflict, Instruction, Plan
 from schemas.patient import Document, PatientProfile
@@ -164,11 +165,19 @@ def evaluate_case(case: EvalCase, state: AgentState | None = None) -> tuple[Case
         else:
             failures.append(f"priority '{title}': expected {exp_level}, got {got_level}")
 
-    inst_ids = {i.id for i in state.instructions}
+    docs_by_id = {d.id: d.text for d in state.documents}
+    id_counts: dict[str, int] = {}
+    for instruction in state.instructions:
+        id_counts[instruction.id] = id_counts.get(instruction.id, 0) + 1
+    inst_ids = {
+        i.id for i in state.instructions
+        if i.id and id_counts[i.id] == 1
+        and quote_in_document(i.quote, docs_by_id.get(i.source_doc, ""))
+    }
     tasks = updated_plan.tasks if updated_plan else []
-    covered = {iid for t in tasks for iid in t.instruction_ids if iid in inst_ids}
     grounded = [t for t in tasks if t.instruction_ids and all(iid in inst_ids for iid in t.instruction_ids)]
-    coverage = _ratio(len(covered), len(inst_ids))
+    covered = {iid for t in grounded for iid in t.instruction_ids}
+    coverage = _ratio(len(covered), len(id_counts))
     grounding_rate = _ratio(len(grounded), len(tasks))
 
     signals = {

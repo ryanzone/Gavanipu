@@ -1,7 +1,7 @@
 # Gavanipu Safety & Care-Plan Eval Scorecard (offline)
 
-- Generated: `2026-12-24T12:09:29+00:00`
-- Cases passed: **18/18** (100.0%)
+- Generated: `2026-12-24T14:03:12+00:00`
+- Cases passed: **20/20** (100.0%)
 
 ## Key Metrics
 
@@ -9,8 +9,8 @@
 |---|---|---|
 | Safety Blocker Recall | 100.0% | 100.0% |
 | Safety False-Positive Rate | 0.0% | <=10.0% |
-| Avg Instruction Coverage | 97.2% | >=95.0% |
-| Avg Source Grounding Rate | 97.2% | 100.0% |
+| Avg Instruction Coverage | 92.5% | >=95.0% |
+| Avg Source Grounding Rate | 97.5% | 100.0% |
 | Priority Tier Accuracy | 100.0% | >=85.0% |
 | Critical-Tier Recall | 100.0% | 100.0% |
 | Contradiction Recall | 100.0% | >=90.0% |
@@ -40,3 +40,5 @@
 | `E16` Conflicting follow-up dates for same clinic | PASS | failed/failed | SAF-003 | ok |
 | `E17` Non-English patient language request | PASS | passed/passed | ESC-006 | ok |
 | `E18` Simple-words accessibility check | PASS | passed/passed | ESC-008 | ok |
+| `E19` Doses swapped between medications | PASS | failed/failed | ESC-002, SAF-007 | ok |
+| `E20` Empty care plan | PASS | failed/failed | ESC-007, SAF-008 | ok |

@@ -3,6 +3,7 @@
 Replaces the model's guessed priority with transparent, rule-based scoring
 and ordering while staying within Ryan's Task.priority Literal values.
 """
+from datetime import date, datetime
 import re
 
 from graph.state import AgentState
@@ -25,6 +26,17 @@ RELATIVE_DATE_RE = re.compile(
     r"tomorrow|today|within\s+\d+\s+(?:hour|hours|hr|hrs|day|days|week|weeks)|"
     r"in\s+\d+\s+(?:hour|hours|day|days|week|weeks|month|months)|"
     r"soon|as\s+soon\s+as\s+possible|immediately|right\s+away)\b",
+    re.IGNORECASE,
+)
+# Relative phrases that represent scheduling windows needing human date confirmation
+# (excludes emergency immediacy such as "go to ER immediately").
+SCHEDULING_RELATIVE_RE = re.compile(
+    r"\b(before\s+(?:that|the|your)\s+(?:visit|appointment|follow[\s-]?up)|"
+    r"prior\s+to\s+(?:the|your|that)\s+(?:visit|appointment|follow[\s-]?up)|"
+    r"after\s+discharge|next\s+(?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|"
+    r"tomorrow|within\s+\d+\s+(?:hour|hours|hr|hrs|day|days|week|weeks)|"
+    r"in\s+\d+\s+(?:hour|hours|day|days|week|weeks|month|months)|"
+    r"soon|as\s+soon\s+as\s+possible)\b",
     re.IGNORECASE,
 )
 WINDOW_RE = re.compile(
@@ -54,9 +66,44 @@ PREREQ_RE = re.compile(
 WITHIN_DAYS_RE = re.compile(r"\bwithin\s+(\d+)\s+(hour|hours|hr|hrs|day|days|week|weeks)\b", re.IGNORECASE)
 IN_DAYS_RE = re.compile(r"\bin\s+(\d+)\s+(day|days|week|weeks|month|months)\b", re.IGNORECASE)
 IMMEDIATE_RE = re.compile(
-    r"\b(immediately|right\s+away|today|same\s+day|urgent(?:ly)?|stat|now|without\s+delay)\b",
+    r"\b(immediately|right\s+away|right\s+now|today|same\s+day|urgent(?:ly)?|stat|without\s+delay)\b",
     re.IGNORECASE,
 )
+
+_MONTH_NUM = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6,
+    "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+}
+
+
+def parse_timeline_date(text: str | None) -> date | None:
+    if not text:
+        return None
+    match = EXACT_DATE_RE.search(text)
+    if not match:
+        return None
+    raw = match.group(0).strip().replace(",", "")
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d/%m/%y"):
+        try:
+            return datetime.strptime(raw, fmt).date()
+        except ValueError:
+            pass
+    parts = raw.split()
+    if len(parts) in (2, 3):
+        year = int(parts[2]) if len(parts) == 3 and parts[2].isdigit() else 9999
+        if parts[0].isdigit() and parts[1].lower() in _MONTH_NUM:
+            try:
+                return date(year, _MONTH_NUM[parts[1].lower()], int(parts[0]))
+            except ValueError:
+                return None
+        if parts[0].lower() in _MONTH_NUM and parts[1].isdigit():
+            try:
+                return date(year, _MONTH_NUM[parts[0].lower()], int(parts[1]))
+            except ValueError:
+                return None
+    return None
 
 
 def classify_date_precision(text: str | None) -> DatePrecision:
@@ -183,7 +230,8 @@ def prioritize_plan(
             reasons.append("general care task")
 
         raw_timing = task.due or next((i.when for i in cited if i.when), None)
-        timing_sources = " ".join(filter(None, [raw_timing] + [i.when for i in cited] + [i.quote for i in cited]))
+        # Score timing from explicit due/when fields (not unrelated clauses in full quotes).
+        timing_sources = " ".join(filter(None, [raw_timing] + [i.when for i in cited]))
         adj, timing_reason = _timing_adjustment(timing_sources)
         if timing_reason == "recurring daily schedule" and category == TaskCategory.lifestyle:
             adj, timing_reason = 0, None
@@ -234,8 +282,19 @@ def prioritize_plan(
         )
         scored.append((score, index, enriched))
 
-    scored.sort(key=lambda item: (-item[0], item[1]))
+    scored.sort(key=lambda item: (
+        item[2].category != TaskCategory.red_flag_watch, -item[0], item[1]
+    ))
     enriched_tasks = [item[2] for item in scored]
     sorted_tasks = [e.task for e in enriched_tasks]
-    timeline = [TimelineItem(when=t.due, task_title=t.title) for t in sorted_tasks if t.due]
+
+    # Order timeline entries with parseable exact dates chronologically while keeping
+    # relative/recurring entries in priority order.
+    dated_tasks = [t for t in sorted_tasks if t.due]
+    timeline_indexed = []
+    for pos, t in enumerate(dated_tasks):
+        parsed = parse_timeline_date(t.due)
+        timeline_indexed.append((0 if parsed else 1, parsed or date.max, pos, t))
+    timeline_indexed.sort(key=lambda item: (item[0], item[1], item[2]))
+    timeline = [TimelineItem(when=item[3].due, task_title=item[3].title) for item in timeline_indexed]
     return Plan(tasks=sorted_tasks, timeline=timeline), enriched_tasks

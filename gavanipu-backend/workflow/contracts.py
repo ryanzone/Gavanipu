@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from schemas.care_plan import Task
+from schemas.care_plan import CarePlanResult, Task
 
 
 class PriorityLevel(str, Enum):
@@ -109,3 +109,9 @@ class SafetyReport(BaseModel):
         if include_info:
             levels.add(Severity.info)
         return [f.format_flag() for f in self.findings if f.severity in levels]
+
+
+class WorkflowCarePlanResult(CarePlanResult):
+    """The existing result with structured workflow findings for review."""
+
+    safety_report: SafetyReport | None = None
