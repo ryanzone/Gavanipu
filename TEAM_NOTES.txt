@@ -1,0 +1,143 @@
+GAVANIPU: AGENT CORE, NOTES FOR THE TEAM
+From Ryan, 23 December 2026
+
+NOTE: the code is on my local branch "agent-core" and is not on GitHub yet.
+Ask me to share it before you start.
+
+
+WHAT IS DONE
+- Qwen through LM Studio (local) or Groq (hosted).
+- LangGraph graph with an LLM coordinator and shared state.
+- Document Intelligence Agent: pulls instructions out of document text, each
+  with a quote from the source.
+- Care Planning Agent: turns those instructions into tasks and a timeline.
+- 63 tests pass. Quality has only been checked on one fictional discharge note.
+
+NOT DONE: source verification, safety rules, appointments, reminders,
+translation, patient profile agent, OCR, API, database, frontend.
+
+
+SETUP
+1. Python 3.13. From the repo root:  pip install -r requirements.txt
+2. In LM Studio load qwen/qwen3.5-9b with at least 8192 context and start the
+   server.
+3. Create a file called .env in the repo root (it is not in Git):
+
+   LM_STUDIO_BASE_URL=http://localhost:1234/v1
+   DOCUMENT_MODEL=qwen/qwen3.5-9b
+   CARE_MODEL=qwen/qwen3.5-9b
+   DOCUMENT_CONTEXT=8192
+   CARE_CONTEXT=8192
+   TEMPERATURE=0
+   MAX_TOKENS=4096
+
+   To use Groq instead of LM Studio (step 2 not needed), add your own key:
+
+   LLM_PROVIDER=groq
+   GROQ_CLOUD=your-key-here
+
+   It uses qwen/qwen3.8-27b. The free tier has tight limits (apparently 100 requests
+   a day and 8000 tokens a minute), so use LM Studio for everyday testing.
+
+4. From gavanipu-backend:
+   python -m pytest        (no model needed)
+   python run_sample.py    (about 50 s on LM Studio, about 6 s on Groq)
+
+Design: docs/superpowers/specs/2026-12-23-agent-core-design.md
+
+
+FOLDERS AND FILES
+All code is in gavanipu-backend/.
+
+  File                              What it does                  Who uses it
+  --------------------------------  ----------------------------  -----------------------
+  pipeline.py                       run_pipeline(), entry point   Janavi calls it
+  schemas/patient.py                Document, PatientProfile      Janavi
+  schemas/care_plan.py              Instruction, Task, result     Everyone
+  graph/state.py                    Shared agent state            Shreyash, Syed
+  graph/build.py                    Connects agents in the graph  Ryan (Syed: new agents)
+  agents/stubs.py                   verify() and safety()         Shreyash, Syed
+  agents/coordinator.py             Picks the next step           Ryan (Syed: new agents)
+  agents/document_intelligence.py   Extracts instructions         Ryan (Shreyash reads)
+  agents/care_planning.py           Makes tasks and timeline      Ryan (Syed reads)
+  llm/client.py                     Calls LM Studio               Use it for any LLM call
+  llm/config.py                     Reads .env                    Everyone
+  llm/prompts.py                    All prompts                   Add yours here
+  llm/llm.py                        Old model test script         Not part of the app
+  tests/                            Tests, fakes.py fakes the LLM Everyone adds tests
+  samples/discharge_note.txt        Fictional test note           Everyone
+  run_sample.py                     Runs the sample               Everyone
+
+"Ryan" means: ask me before changing it.
+
+WHO USES MY WORK AND HOW
+- Janavi uses pipeline.py only. No need to call the agents directly.
+- Shreyash plugs into verify() and receives what my two agents produced.
+- Syed plugs into safety() and receives the same, after verification.
+
+Order of a run:
+  coordinator -> Document Intelligence -> Care Planning
+  -> verify (Shreyash) -> safety (Syed) -> result
+The coordinator runs between every step.
+
+WHERE TO PUT NEW CODE (my suggestion, folders do not exist yet)
+  Shreyash:  gavanipu-backend/rag/
+  Syed:      gavanipu-backend/workflow/
+  Janavi:    gavanipu-backend/api/ and gavanipu-backend/db/
+  Frontend:  frontend/ (owner not decided)
+
+
+FOR SHREYASH (verified information, RAG, Qdrant, source verification)
+Replace verify(state) in gavanipu-backend/agents/stubs.py.
+- You get the shared state (graph/state.py): documents, instructions, plan, flags.
+- Return {"verification": "passed"} or {"verification": "failed"}.
+  Use exactly those words.
+- To add warnings, also return "flags": state.flags + ["your message"].
+  Include state.flags, or the earlier warnings are lost.
+- Gap for you: the code checks that each quote exists in the document. It does
+  NOT check that a dose in an instruction or task description matches it.
+
+
+FOR SYED (care workflow, appointments, safety rules, AI evaluation)
+Replace safety(state) in gavanipu-backend/agents/stubs.py.
+- Same rules as above, with "safety" as the key.
+- My Care Planning Agent already drafts tasks, priorities and a timeline. Your
+  rules run on that draft. To change it, return an updated "plan". Please talk
+  to me before building a separate task planner.
+- Priorities are currently the model's own guess.
+- Appointments are not built. A new agent needs a node in graph/build.py and a
+  move in agents/coordinator.py, so let's do that together.
+- For evaluation: one test run lost a date because the note said "before that
+  visit" and the model wrote out the actual date. It was removed and flagged.
+
+
+FOR JANAVI (FastAPI, PostgreSQL, documents, integration, deployment)
+Call one function, from gavanipu-backend:
+
+   from pipeline import run_pipeline
+   from schemas.patient import Document, PatientProfile
+
+   result = run_pipeline(
+       [Document(id="doc1", text="...")],
+       PatientProfile(language="en", accessibility_needs=["simple words"]),
+   )
+   data = result.model_dump(mode="json")
+
+- Input is plain text. OCR and PDF parsing are on your side.
+- Document ids must be unique, otherwise it raises ValueError.
+- The result has: status, instructions, tasks, timeline, flags, trace.
+- It is blocking. LM Studio: about 50 seconds, once almost 6 minutes. Groq: about
+  6 seconds, longer if it has to wait for a rate limit. Run it in the background.
+- Status "unverified" or "needs_review" must be shown to the user as not checked.
+  Always show the flags.
+- Long documents are rejected: only a few pages of English fit, much less in
+  Indian languages.
+- Output is English only. The language field is passed to the model but does not
+  translate anything.
+
+
+RULES FOR EVERYONE
+- Only fictional or de-identified documents.
+- Administrative help only. No diagnosis, prescribing or medication changes.
+- Allergies and test results (for example HbA1c) are not extracted yet. We
+  should decide who handles that.

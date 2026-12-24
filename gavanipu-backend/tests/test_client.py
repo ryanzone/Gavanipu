@@ -1,3 +1,6 @@
+import time
+from dataclasses import replace
+
 import pytest
 import requests
 from pydantic import BaseModel
@@ -97,3 +100,54 @@ def test_malformed_server_reply(monkeypatch, body):
     fake_post(monkeypatch, reply, reply)
     with pytest.raises(LLMError):
         ask()
+
+
+class Limited(Reply):
+    status_code = 429
+
+    def __init__(self, wait):
+        super().__init__("")
+        self.headers = {"retry-after": wait}
+
+    def raise_for_status(self):
+        raise requests.HTTPError("429 Too Many Requests")
+
+
+def test_key_is_sent_only_when_set(monkeypatch):
+    seen = []
+    monkeypatch.setattr(requests, "post", lambda url, **kw: seen.append(kw["headers"]) or Reply('{"value": "ok"}'))
+    ask()
+    LLMClient(replace(SETTINGS, api_key="k")).structured("m", "s", "u", Answer)
+    assert seen == [{}, {"Authorization": "Bearer k"}]
+
+
+def test_waits_out_a_rate_limit(monkeypatch):
+    waits = []
+    monkeypatch.setattr(time, "sleep", waits.append)
+    fake_post(monkeypatch, Limited("3"), Reply('{"value": "ok"}'))
+    assert ask().value == "ok"
+    assert waits == [3.0]
+
+
+def test_long_rate_limit_fails_without_waiting(monkeypatch):
+    waits = []
+    monkeypatch.setattr(time, "sleep", waits.append)
+    fake_post(monkeypatch, Limited("900"))
+    with pytest.raises(LLMError, match="limit"):
+        ask()
+    assert waits == []
+
+
+class Outer(BaseModel):
+    items: list[Answer]
+    note: str = ""
+
+
+def test_schema_meets_strict_mode(monkeypatch):
+    calls = fake_post(monkeypatch, Reply('{"items": [], "note": ""}'))
+    LLMClient(SETTINGS).structured("m", "s", "u", Outer)
+    sent = calls[0][1]["response_format"]["json_schema"]["schema"]
+    for node in (sent, sent["$defs"]["Answer"]):
+        assert node["additionalProperties"] is False
+        assert node["required"] == list(node["properties"])
+    assert "default" not in sent["properties"]["note"]

@@ -34,6 +34,7 @@ This document covers Ryan's part: the LLM integration, the LangGraph graph, the 
 - Sample or de-identified documents only. No real patient data in the repo.
 - Model: `qwen/qwen3.5-9b` in LM Studio, called with `reasoning_effort: "none"`. One test took 4.9 s against 74.4 s with thinking on. Extraction quality with thinking off has not been measured.
 - Python 3.13, LangGraph, Pydantic.
+- Added after approval: `LLM_PROVIDER=groq` uses `qwen/qwen3.8-27b` on Groq for the live demo. Document text then leaves the machine, so fictional documents only.
 - The model name comes from `.env`, so a Llama model can be swapped in. No Llama model is installed now, so Llama is untested.
 
 ## Approaches
