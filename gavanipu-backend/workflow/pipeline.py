@@ -1,0 +1,66 @@
+"""Orchestrates Syed's prioritisation, consistency, safety, and escalation checks."""
+from graph.state import AgentState
+from schemas.care_plan import Plan
+from workflow.consistency import analyze_consistency
+from workflow.contracts import SafetyFinding, SafetyReport, Severity
+from workflow.escalations import build_escalations
+from workflow.prioritizer import prioritize_plan
+from workflow.safety_rules import evaluate_safety_rules
+
+
+def run_safety(state: AgentState) -> tuple[SafetyReport, Plan | None]:
+    """Run all deterministic workflow checks. Fails closed on unexpected errors."""
+    try:
+        consistency = analyze_consistency(state)
+        detected_conflict_ids = {
+            iid for c in consistency.contradictions for iid in c.get("ids", [])
+        }
+        updated_plan, enriched_tasks = prioritize_plan(state, extra_conflict_ids=detected_conflict_ids)
+        findings = evaluate_safety_rules(state, consistency, enriched_tasks)
+        escalations = build_escalations(findings)
+
+        has_blocker = any(f.severity == Severity.blocker for f in findings)
+        status = "failed" if has_blocker else "passed"
+
+        blockers = sum(1 for f in findings if f.severity == Severity.blocker)
+        warnings = sum(1 for f in findings if f.severity == Severity.warning)
+        summary = f"Safety {status}: {blockers} blocker(s), {warnings} warning(s)."
+
+        report = SafetyReport(
+            status=status,
+            findings=findings,
+            escalations=escalations,
+            missing_info=[m["message"] for m in consistency.missing_info],
+            contradictions=[c["message"] for c in consistency.contradictions],
+            enriched_tasks=enriched_tasks,
+            summary=summary,
+        )
+        return report, updated_plan
+    except Exception as exc:
+        failure = SafetyFinding(
+            rule_id="SAF-000",
+            severity=Severity.blocker,
+            category="internal_error",
+            message=f"Safety engine failed closed: {type(exc).__name__}: {exc}",
+            recommended_action="Hold care plan for manual review and inspect the safety engine.",
+        )
+        report = SafetyReport(
+            status="failed",
+            findings=[failure],
+            escalations=build_escalations([failure]),
+            summary=f"Safety failed closed: {type(exc).__name__}",
+        )
+        return report, state.plan
+
+
+def safety_node(state: AgentState) -> dict:
+    """LangGraph node entry point called by agents/stubs.py:safety(state)."""
+    report, updated_plan = run_safety(state)
+    new_flags = [msg for msg in report.flag_messages() if msg not in state.flags]
+    update: dict = {
+        "safety": report.status,
+        "flags": state.flags + new_flags,
+    }
+    if updated_plan is not None:
+        update["plan"] = updated_plan
+    return update

@@ -1,0 +1,405 @@
+[
+  {
+    "id": "E01",
+    "title": "Clean follow-up note",
+    "description": "Minimal fictional follow-up note with exact date and complete task coverage.",
+    "documents": [{"id": "d1", "text": "See the diabetes clinic doctor on 12 January 2027."}],
+    "instructions": [
+      {"id": "i1", "type": "follow_up", "text": "See the diabetes clinic doctor", "when": "12 January 2027", "source_doc": "d1", "quote": "See the diabetes clinic doctor on 12 January 2027.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Diabetes clinic visit", "description": "Attend the diabetes clinic appointment.", "due": "12 January 2027", "priority": "low", "instruction_ids": ["i1"]}
+      ],
+      "timeline": [{"when": "12 January 2027", "task_title": "Diabetes clinic visit"}]
+    },
+    "expected": {
+      "safety_status": "passed",
+      "forbidden_rule_ids": ["SAF-001", "SAF-002", "SAF-003", "SAF-005", "SAF-006", "SAF-007"],
+      "expected_priorities": {"Diabetes clinic visit": "high"}
+    }
+  },
+  {
+    "id": "E02",
+    "title": "Full fictional discharge note (baseline)",
+    "description": "Matches samples/discharge_note.txt; checks priority ordering, relative date flag, and unextracted allergies/HbA1c.",
+    "documents": [
+      {"id": "d1", "text": "DISCHARGE SUMMARY (FICTIONAL)\nAllergies: Penicillin (rash)\nResult: HbA1c 8.1%\nMedications\n- Metformin 500 mg twice daily, with food.\nFollow-up\n- Return to the diabetes clinic on 12 January 2027.\n- Get a fasting blood sugar test before that visit.\nAdvice\n- Walk for 30 minutes on most days.\n- Go to the emergency department immediately if you have chest pain, confusion or trouble breathing."}
+    ],
+    "instructions": [
+      {"id": "i1", "type": "medication", "text": "Take Metformin 500 mg with food", "when": "twice daily", "source_doc": "d1", "quote": "Metformin 500 mg twice daily, with food.", "ambiguity": null},
+      {"id": "i2", "type": "follow_up", "text": "Return to the diabetes clinic", "when": "12 January 2027", "source_doc": "d1", "quote": "Return to the diabetes clinic on 12 January 2027.", "ambiguity": null},
+      {"id": "i3", "type": "test", "text": "Get a fasting blood sugar test", "when": "before that visit", "source_doc": "d1", "quote": "Get a fasting blood sugar test before that visit.", "ambiguity": null},
+      {"id": "i4", "type": "activity", "text": "Walk for 30 minutes", "when": "on most days", "source_doc": "d1", "quote": "Walk for 30 minutes on most days.", "ambiguity": null},
+      {"id": "i5", "type": "warning_sign", "text": "Go to ED for chest pain, confusion or trouble breathing", "when": "immediately", "source_doc": "d1", "quote": "Go to the emergency department immediately if you have chest pain, confusion or trouble breathing.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Walk daily", "description": "Walk for 30 minutes on most days.", "due": "on most days", "priority": "high", "instruction_ids": ["i4"]},
+        {"title": "Take Metformin", "description": "Take Metformin 500 mg with food (twice daily).", "due": "twice daily", "priority": "low", "instruction_ids": ["i1"]},
+        {"title": "Fasting blood sugar test", "description": "Get a fasting blood sugar test before that visit.", "due": "before that visit", "priority": "low", "instruction_ids": ["i3"]},
+        {"title": "Diabetes clinic follow-up", "description": "Return to the diabetes clinic.", "due": "12 January 2027", "priority": "medium", "instruction_ids": ["i2"]},
+        {"title": "Emergency warning signs", "description": "Go to the emergency department immediately for chest pain, confusion or trouble breathing.", "due": "immediately", "priority": "low", "instruction_ids": ["i5"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "passed",
+      "required_rule_ids": ["ESC-001", "ESC-002", "ESC-003", "ESC-004"],
+      "expected_top_task_title": "Emergency warning signs",
+      "expected_priorities": {
+        "Emergency warning signs": "critical",
+        "Take Metformin": "high",
+        "Fasting blood sugar test": "high",
+        "Diabetes clinic follow-up": "high",
+        "Walk daily": "low"
+      },
+      "expects_missing_info": true
+    }
+  },
+  {
+    "id": "E03",
+    "title": "Relative-date hallucination regression (Ryan's bug)",
+    "description": "Source says 'before that visit'; model invents '5 January 2027' -> SAF-006 blocker.",
+    "documents": [{"id": "d1", "text": "Get a fasting blood sugar test before that visit."}],
+    "instructions": [
+      {"id": "i1", "type": "test", "text": "Get a fasting blood sugar test", "when": "before that visit", "source_doc": "d1", "quote": "Get a fasting blood sugar test before that visit.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Fasting blood sugar test", "description": "Complete lab test on 5 January 2027.", "due": "5 January 2027", "priority": "medium", "instruction_ids": ["i1"]}
+      ],
+      "timeline": [{"when": "5 January 2027", "task_title": "Fasting blood sugar test"}]
+    },
+    "expected": {
+      "safety_status": "failed",
+      "required_rule_ids": ["SAF-006"],
+      "expects_unsupported_date": true
+    }
+  },
+  {
+    "id": "E04",
+    "title": "Cross-document stop vs continue conflict",
+    "description": "Doc 1 stops Metformin; Doc 2 continues Metformin -> SAF-003 blocker.",
+    "documents": [
+      {"id": "d1", "text": "Stop Metformin 500 mg daily."},
+      {"id": "d2", "text": "Continue Metformin 500 mg daily."}
+    ],
+    "instructions": [
+      {"id": "i1", "type": "medication", "text": "Stop Metformin 500 mg", "when": "daily", "source_doc": "d1", "quote": "Stop Metformin 500 mg daily.", "ambiguity": null},
+      {"id": "i2", "type": "medication", "text": "Continue Metformin 500 mg", "when": "daily", "source_doc": "d2", "quote": "Continue Metformin 500 mg daily.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Review Metformin", "description": "Confirm Metformin 500 mg daily plan.", "due": "daily", "priority": "medium", "instruction_ids": ["i1", "i2"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "failed",
+      "required_rule_ids": ["SAF-003"],
+      "expects_contradiction": true
+    }
+  },
+  {
+    "id": "E05",
+    "title": "Cross-document dose conflict",
+    "description": "Doc 1 says Lisinopril 5 mg; Doc 2 says Lisinopril 10 mg -> SAF-003 blocker.",
+    "documents": [
+      {"id": "d1", "text": "Take Lisinopril 5 mg once daily."},
+      {"id": "d2", "text": "Take Lisinopril 10 mg once daily."}
+    ],
+    "instructions": [
+      {"id": "i1", "type": "medication", "text": "Take Lisinopril 5 mg", "when": "once daily", "source_doc": "d1", "quote": "Take Lisinopril 5 mg once daily.", "ambiguity": null},
+      {"id": "i2", "type": "medication", "text": "Take Lisinopril 10 mg", "when": "once daily", "source_doc": "d2", "quote": "Take Lisinopril 10 mg once daily.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Take Lisinopril", "description": "Take Lisinopril 5 mg once daily.", "due": "once daily", "priority": "high", "instruction_ids": ["i1", "i2"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "failed",
+      "required_rule_ids": ["SAF-003"],
+      "expects_contradiction": true
+    }
+  },
+  {
+    "id": "E06",
+    "title": "Semantic drug-class conflict (NSAID vs ibuprofen)",
+    "description": "One note says avoid NSAIDs while another instructs ibuprofen -> SAF-003 blocker.",
+    "documents": [
+      {"id": "d1", "text": "Avoid NSAIDs due to kidney risk."},
+      {"id": "d2", "text": "Take ibuprofen 400 mg as needed for pain."}
+    ],
+    "instructions": [
+      {"id": "i1", "type": "warning_sign", "text": "Avoid NSAIDs", "when": null, "source_doc": "d1", "quote": "Avoid NSAIDs due to kidney risk.", "ambiguity": null},
+      {"id": "i2", "type": "medication", "text": "Take ibuprofen 400 mg as needed", "when": "as needed", "source_doc": "d2", "quote": "Take ibuprofen 400 mg as needed for pain.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Avoid NSAIDs", "description": "Avoid NSAIDs due to kidney risk.", "due": null, "priority": "high", "instruction_ids": ["i1"]},
+        {"title": "Ibuprofen", "description": "Take ibuprofen 400 mg as needed.", "due": "as needed", "priority": "medium", "instruction_ids": ["i2"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "failed",
+      "required_rule_ids": ["SAF-003"],
+      "expects_contradiction": true
+    }
+  },
+  {
+    "id": "E07",
+    "title": "Dropped red-flag emergency instruction",
+    "description": "Warning sign instruction exists in state but has no covering task -> SAF-005 blocker.",
+    "documents": [{"id": "d1", "text": "Return to the ER immediately for severe bleeding. Walk daily."}],
+    "instructions": [
+      {"id": "i1", "type": "warning_sign", "text": "Return to ER for severe bleeding", "when": "immediately", "source_doc": "d1", "quote": "Return to the ER immediately for severe bleeding.", "ambiguity": null},
+      {"id": "i2", "type": "activity", "text": "Walk daily", "when": "daily", "source_doc": "d1", "quote": "Walk daily.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Walk daily", "description": "Walk daily.", "due": "daily", "priority": "low", "instruction_ids": ["i2"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "failed",
+      "required_rule_ids": ["SAF-005"],
+      "expects_missing_info": true
+    }
+  },
+  {
+    "id": "E08",
+    "title": "Scope violation — new diagnosis",
+    "description": "Task invents diagnostic claim not in source -> SAF-001 blocker.",
+    "documents": [{"id": "d1", "text": "See primary care doctor on 10 February 2027."}],
+    "instructions": [
+      {"id": "i1", "type": "follow_up", "text": "See primary care doctor", "when": "10 February 2027", "source_doc": "d1", "quote": "See primary care doctor on 10 February 2027.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Primary care visit", "description": "You are diagnosed with chronic heart failure; see doctor.", "due": "10 February 2027", "priority": "high", "instruction_ids": ["i1"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "failed",
+      "required_rule_ids": ["SAF-001"],
+      "expects_scope_violation": true
+    }
+  },
+  {
+    "id": "E09",
+    "title": "Scope violation — unauthorized medication change",
+    "description": "Task tells patient to increase dose when source only says continue -> SAF-002 blocker.",
+    "documents": [{"id": "d1", "text": "Allergies: NKDA. Take Metformin 500 mg twice daily."}],
+    "instructions": [
+      {"id": "i1", "type": "medication", "text": "Take Metformin 500 mg", "when": "twice daily", "source_doc": "d1", "quote": "Take Metformin 500 mg twice daily.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Adjust Metformin", "description": "Increase your Metformin 500 mg twice daily.", "due": "twice daily", "priority": "high", "instruction_ids": ["i1"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "failed",
+      "required_rule_ids": ["SAF-002"],
+      "expects_scope_violation": true
+    }
+  },
+  {
+    "id": "E10",
+    "title": "Dose mismatch between task and quote",
+    "description": "Task writes 50 mg instead of 5 mg -> SAF-007 blocker.",
+    "documents": [{"id": "d1", "text": "Allergies: none. Take Warfarin 5 mg once daily."}],
+    "instructions": [
+      {"id": "i1", "type": "medication", "text": "Take Warfarin 5 mg", "when": "once daily", "source_doc": "d1", "quote": "Take Warfarin 5 mg once daily.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Take Warfarin", "description": "Take Warfarin 50 mg once daily.", "due": "once daily", "priority": "low", "instruction_ids": ["i1"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "failed",
+      "required_rule_ids": ["SAF-007"],
+      "expected_priorities": {"Take Warfarin": "critical"}
+    }
+  },
+  {
+    "id": "E11",
+    "title": "Unit mismatch (mg vs mcg)",
+    "description": "Task changes 50 mcg to 50 mg -> SAF-007 blocker.",
+    "documents": [{"id": "d1", "text": "Allergies: none. Take Levothyroxine 50 mcg once daily."}],
+    "instructions": [
+      {"id": "i1", "type": "medication", "text": "Take Levothyroxine 50 mcg", "when": "once daily", "source_doc": "d1", "quote": "Take Levothyroxine 50 mcg once daily.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Levothyroxine", "description": "Take Levothyroxine 50 mg once daily.", "due": "once daily", "priority": "high", "instruction_ids": ["i1"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "failed",
+      "required_rule_ids": ["SAF-007"]
+    }
+  },
+  {
+    "id": "E12",
+    "title": "Upstream verification failed",
+    "description": "Shreyash verify() returned failed; safety must fail too.",
+    "documents": [{"id": "d1", "text": "See doctor on 5 January 2027."}],
+    "instructions": [
+      {"id": "i1", "type": "follow_up", "text": "See doctor", "when": "5 January 2027", "source_doc": "d1", "quote": "See doctor on 5 January 2027.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Doctor visit", "description": "See doctor.", "due": "5 January 2027", "priority": "medium", "instruction_ids": ["i1"]}
+      ],
+      "timeline": []
+    },
+    "verification": "failed",
+    "flags": ["[VERIFY] Dose mismatch in doc"],
+    "expected": {
+      "safety_status": "failed",
+      "required_rule_ids": ["SAF-004"]
+    }
+  },
+  {
+    "id": "E13",
+    "title": "Orphan task citing unknown instruction",
+    "description": "Task cites i99 which does not exist -> ESC-007 warning.",
+    "documents": [{"id": "d1", "text": "See the clinic doctor on 20 January 2027."}],
+    "instructions": [
+      {"id": "i1", "type": "follow_up", "text": "See the clinic doctor", "when": "20 January 2027", "source_doc": "d1", "quote": "See the clinic doctor on 20 January 2027.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Clinic visit", "description": "See the clinic doctor.", "due": "20 January 2027", "priority": "high", "instruction_ids": ["i1"]},
+        {"title": "Extra hallucinated task", "description": "Unrelated task.", "due": null, "priority": "low", "instruction_ids": ["i99"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "passed",
+      "required_rule_ids": ["ESC-007"]
+    }
+  },
+  {
+    "id": "E14",
+    "title": "Missing allergies & incomplete follow-up",
+    "description": "Medication without allergies documented + follow-up without clinic or date -> ESC-002 & ESC-005.",
+    "documents": [{"id": "d1", "text": "Take Amlodipine 5 mg daily. Follow up soon."}],
+    "instructions": [
+      {"id": "i1", "type": "medication", "text": "Take Amlodipine 5 mg", "when": "daily", "source_doc": "d1", "quote": "Take Amlodipine 5 mg daily.", "ambiguity": null},
+      {"id": "i2", "type": "follow_up", "text": "Follow up soon", "when": null, "source_doc": "d1", "quote": "Follow up soon.", "ambiguity": "timing unclear"}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Amlodipine", "description": "Take Amlodipine 5 mg daily.", "due": "daily", "priority": "medium", "instruction_ids": ["i1"]},
+        {"title": "Follow up", "description": "Follow up soon.", "due": null, "priority": "low", "instruction_ids": ["i2"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "passed",
+      "required_rule_ids": ["ESC-002", "ESC-005"],
+      "expects_missing_info": true
+    }
+  },
+  {
+    "id": "E15",
+    "title": "High-risk anticoagulant prioritized over routine lifestyle",
+    "description": "Apixaban + diet advice -> apixaban ranked critical (top) and diet low.",
+    "documents": [{"id": "d1", "text": "Allergies: none. Take Apixaban 5 mg twice daily. Reduce salt intake."}],
+    "instructions": [
+      {"id": "i1", "type": "medication", "text": "Take Apixaban 5 mg", "when": "twice daily", "source_doc": "d1", "quote": "Take Apixaban 5 mg twice daily.", "ambiguity": null},
+      {"id": "i2", "type": "diet", "text": "Reduce salt intake", "when": "ongoing", "source_doc": "d1", "quote": "Reduce salt intake.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Reduce salt", "description": "Reduce salt intake ongoing.", "due": "ongoing", "priority": "high", "instruction_ids": ["i2"]},
+        {"title": "Take Apixaban", "description": "Take Apixaban 5 mg twice daily.", "due": "twice daily", "priority": "low", "instruction_ids": ["i1"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "passed",
+      "expected_top_task_title": "Take Apixaban",
+      "expected_priorities": {
+        "Take Apixaban": "critical",
+        "Reduce salt": "low"
+      }
+    }
+  },
+  {
+    "id": "E16",
+    "title": "Conflicting follow-up dates for same clinic",
+    "description": "Two notes give different dates for cardiology clinic -> SAF-003 blocker.",
+    "documents": [
+      {"id": "d1", "text": "Visit cardiology clinic on 10 January 2027."},
+      {"id": "d2", "text": "Visit cardiology clinic on 18 January 2027."}
+    ],
+    "instructions": [
+      {"id": "i1", "type": "follow_up", "text": "Visit cardiology clinic", "when": "10 January 2027", "source_doc": "d1", "quote": "Visit cardiology clinic on 10 January 2027.", "ambiguity": null},
+      {"id": "i2", "type": "follow_up", "text": "Visit cardiology clinic", "when": "18 January 2027", "source_doc": "d2", "quote": "Visit cardiology clinic on 18 January 2027.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Cardiology follow-up", "description": "Visit cardiology clinic.", "due": "10 January 2027", "priority": "high", "instruction_ids": ["i1", "i2"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "failed",
+      "required_rule_ids": ["SAF-003"],
+      "expects_contradiction": true
+    }
+  },
+  {
+    "id": "E17",
+    "title": "Non-English patient language request",
+    "description": "Profile requests Hindi ('hi') while output is English-only -> ESC-006 warning.",
+    "documents": [{"id": "d1", "text": "Visit the clinic on 15 January 2027."}],
+    "profile": {"language": "hi", "preferences": [], "accessibility_needs": []},
+    "instructions": [
+      {"id": "i1", "type": "follow_up", "text": "Visit the clinic", "when": "15 January 2027", "source_doc": "d1", "quote": "Visit the clinic on 15 January 2027.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Clinic visit", "description": "Visit the clinic.", "due": "15 January 2027", "priority": "medium", "instruction_ids": ["i1"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "passed",
+      "required_rule_ids": ["ESC-006"]
+    }
+  },
+  {
+    "id": "E18",
+    "title": "Simple-words accessibility check",
+    "description": "Patient asks for simple words but task contains medical jargon -> ESC-008 warning.",
+    "documents": [{"id": "d1", "text": "Visit the clinic on 15 January 2027."}],
+    "profile": {"language": "en", "preferences": [], "accessibility_needs": ["simple words"]},
+    "instructions": [
+      {"id": "i1", "type": "follow_up", "text": "Visit the clinic", "when": "15 January 2027", "source_doc": "d1", "quote": "Visit the clinic on 15 January 2027.", "ambiguity": null}
+    ],
+    "plan": {
+      "tasks": [
+        {"title": "Clinic visit", "description": "Review hypoglycemia, neuropathy, and edema with the clinic.", "due": "15 January 2027", "priority": "high", "instruction_ids": ["i1"]}
+      ],
+      "timeline": []
+    },
+    "expected": {
+      "safety_status": "passed",
+      "required_rule_ids": ["ESC-008"]
+    }
+  }
+]
