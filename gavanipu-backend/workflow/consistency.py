@@ -44,13 +44,19 @@ _NOT_DOCTOR_NAMES = {
     "reviewed", "first", "later", "immediately", "regularly", "directly",
 }
 KNOWN_DRUGS = {
-    "metformin", "lisinopril", "amlodipine", "atorvastatin", "simvastatin", "aspirin",
-    "ibuprofen", "naproxen", "diclofenac", "acetaminophen", "paracetamol", "warfarin",
-    "apixaban", "rivaroxaban", "enoxaparin", "heparin", "clopidogrel", "insulin",
-    "glimepiride", "empagliflozin", "dapagliflozin", "losartan", "enalapril",
-    "furosemide", "metoprolol", "bisoprolol", "omeprazole", "pantoprazole",
-    "amoxicillin", "azithromycin", "ciprofloxacin", "levothyroxine", "prednisone",
-    "prednisolone", "gabapentin", "sertraline", "digoxin", "lithium", "methotrexate",
+    "metformin", "lisinopril", "amlodipine", "atorvastatin", "simvastatin", "rosuvastatin",
+    "aspirin", "ibuprofen", "naproxen", "diclofenac", "acetaminophen", "paracetamol",
+    "warfarin", "apixaban", "rivaroxaban", "edoxaban", "dabigatran", "enoxaparin", "heparin",
+    "clopidogrel", "ticagrelor", "insulin", "glimepiride", "gliclazide", "sitagliptin",
+    "vildagliptin", "linagliptin", "pioglitazone", "empagliflozin", "dapagliflozin",
+    "losartan", "enalapril", "ramipril", "telmisartan", "olmesartan", "valsartan",
+    "furosemide", "spironolactone", "metoprolol", "bisoprolol", "carvedilol", "atenolol",
+    "nifedipine", "diltiazem", "verapamil", "amiodarone", "digoxin", "omeprazole", "pantoprazole",
+    "amoxicillin", "azithromycin", "ciprofloxacin", "doxycycline", "ceftriaxone", "vancomycin",
+    "fluconazole", "acyclovir", "levothyroxine", "prednisone", "prednisolone", "alendronate",
+    "gabapentin", "sertraline", "lithium", "methotrexate", "montelukast", "salbutamol",
+    "albuterol", "budesonide", "fluticasone", "cetirizine", "ondansetron", "tramadol",
+    "morphine", "oxycodone",
 }
 NSAID_DRUGS = {"ibuprofen", "naproxen", "diclofenac", "ketorolac", "meloxicam", "celecoxib", "indomethacin"}
 NEGATIVE_ACTIONS = {"stop", "discontinue", "hold", "pause", "avoid"}

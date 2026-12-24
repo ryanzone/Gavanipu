@@ -1,10 +1,11 @@
 """Orchestrates Syed's prioritisation, consistency, safety, and escalation checks."""
 from graph.state import AgentState
 from schemas.care_plan import Plan
+from workflow.appointments import extract_appointments
 from workflow.consistency import analyze_consistency
 from workflow.contracts import SafetyFinding, SafetyReport, Severity
 from workflow.escalations import build_escalations
-from workflow.prioritizer import prioritize_plan
+from workflow.prioritizer import build_timeline_and_recurring, prioritize_plan
 from workflow.safety_rules import evaluate_safety_rules
 
 
@@ -37,6 +38,9 @@ def run_safety(state: AgentState) -> tuple[SafetyReport, Plan | None]:
             iid for c in consistency.contradictions for iid in c.get("ids", [])
         }
         updated_plan, enriched_tasks = prioritize_plan(state, extra_conflict_ids=detected_conflict_ids)
+        by_id = {i.id: i for i in state.instructions}
+        _, recurring_items = build_timeline_and_recurring(enriched_tasks, by_id)
+        appointments = extract_appointments(state, has_conflicts=bool(consistency.contradictions))
         findings = incomplete_findings + evaluate_safety_rules(state, consistency, enriched_tasks)
         escalations = build_escalations(findings)
 
@@ -54,6 +58,8 @@ def run_safety(state: AgentState) -> tuple[SafetyReport, Plan | None]:
             missing_info=[m["message"] for m in consistency.missing_info],
             contradictions=[c["message"] for c in consistency.contradictions],
             enriched_tasks=enriched_tasks,
+            recurring_items=recurring_items,
+            appointments=appointments,
             summary=summary,
         )
         return report, updated_plan

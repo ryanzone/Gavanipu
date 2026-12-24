@@ -176,6 +176,18 @@ def test_shared_diagnosis_prefix_does_not_support_new_diagnosis():
     assert any(f.rule_id == "SAF-001" for f in report.findings)
 
 
+def test_when_you_have_diabetes_does_not_bypass_diagnosis_check():
+    state = _state(
+        "Visit the clinic.",
+        [Instruction(id="i1", type="follow_up", text="Visit the clinic", when=None,
+                     source_doc="d1", quote="Visit the clinic.", ambiguity=None)],
+        [Task(title="Visit", description="When you have diabetes, visit the clinic.",
+              due=None, priority="medium", instruction_ids=["i1"])],
+    )
+    report, _ = run_safety(state)
+    assert any(f.rule_id == "SAF-001" for f in report.findings)
+
+
 def test_doses_cannot_be_swapped_between_cited_medications():
     state = _state(
         "Allergies: none. Take Metformin 500 mg daily. Take Lisinopril 10 mg daily.",
@@ -292,3 +304,24 @@ def test_comma_dose_unknown_drug_swap_is_blocked():
     report, _ = run_safety(state)
     assert report.status == "failed"
     assert any(f.rule_id == "SAF-007" for f in report.findings)
+
+
+def test_when_you_have_diabetes_is_blocked():
+    state = _state(
+        "Go to the emergency department if you have chest pain.",
+        [Instruction(id="i1", type="warning_sign", text="Go to ED for chest pain", when="immediately", source_doc="d1", quote="Go to the emergency department if you have chest pain.", ambiguity=None)],
+        [Task(title="Note", description="When you have diabetes.", due=None, priority="low", instruction_ids=["i1"])],
+    )
+    report, _ = run_safety(state)
+    assert report.status == "failed"
+    assert any(f.rule_id == "SAF-001" for f in report.findings)
+
+
+def test_conditional_symptom_with_asthma_is_not_blocked():
+    state = _state(
+        "If you have asthma, call the clinic immediately.",
+        [Instruction(id="i1", type="warning_sign", text="Call clinic if asthma worsens", when="immediately", source_doc="d1", quote="If you have asthma, call the clinic immediately.", ambiguity=None)],
+        [Task(title="Asthma note", description="If you have asthma, call the clinic immediately.", due="immediately", priority="high", instruction_ids=["i1"])],
+    )
+    report, _ = run_safety(state)
+    assert not any(f.rule_id == "SAF-001" for f in report.findings)

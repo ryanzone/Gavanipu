@@ -35,6 +35,10 @@ CONDITION_PREFIX_RE = re.compile(r"\b(?:if|when|whenever|unless|in\s+case|should
 APPOINTMENT_TAIL_RE = re.compile(
     r"^\s*(?:an?|your)\s+(?:[\w-]+\s+){0,2}(?:appointment|visit)\b", re.IGNORECASE
 )
+DIAGNOSIS_TAIL_RE = re.compile(
+    r"^\s*(?:type\s+[12]\s+)?(?:diabetes|hypertension|heart\s+failure|infection|pneumonia|stroke|anemia|asthma|cancer|copd|kidney\s+disease|chronic\s+[\w\s]+)\b",
+    re.IGNORECASE,
+)
 
 
 _PRE_DRUG_GAP_RE = re.compile(r"^\s*(?:of\s+)?$", re.IGNORECASE)
@@ -106,8 +110,11 @@ def evaluate_safety_rules(
             # A shared prefix such as "you have" cannot support a different diagnosis.
             tail = re.split(r"[.!?;\n]", task_text[match.end():], maxsplit=1)[0]
             if match.group(0).casefold().startswith("you") and (
-                CONDITION_PREFIX_RE.search(task_text[:match.start()])
-                or APPOINTMENT_TAIL_RE.match(tail)
+                APPOINTMENT_TAIL_RE.match(tail)
+                or (
+                    CONDITION_PREFIX_RE.search(task_text[:match.start()])
+                    and not DIAGNOSIS_TAIL_RE.match(tail)
+                )
             ):
                 continue
             phrase = " ".join((match.group(0) + tail).split())

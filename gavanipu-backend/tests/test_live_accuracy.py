@@ -1,0 +1,88 @@
+from eval import DEFAULT_CASES_FILE
+from eval.evaluator import load_cases
+from eval.live_accuracy import compare_result_to_case, summarize_live_scores
+from schemas.care_plan import Instruction, Task, TimelineItem
+from workflow.contracts import SafetyReport, WorkflowCarePlanResult
+
+
+def test_compare_result_to_case_scores_exact_and_missing_items():
+    cases = load_cases(DEFAULT_CASES_FILE)
+    e02 = next(c for c in cases if c.id == "E02")
+
+    perfect = WorkflowCarePlanResult(
+        status="verified",
+        instructions=e02.instructions,
+        tasks=e02.plan.tasks,
+        timeline=[
+            TimelineItem(when="before that visit", task_title="Fasting blood sugar test"),
+            TimelineItem(when="12 January 2027", task_title="Diabetes clinic follow-up"),
+        ],
+        flags=[],
+        trace=[],
+        safety_report=SafetyReport(status="passed"),
+    )
+    score = compare_result_to_case(e02, perfect)
+    assert score.instruction_recall == 1.0
+    assert score.dose_accuracy == 1.0
+    assert score.frequency_accuracy == 1.0
+    assert score.date_accuracy == 1.0
+    assert score.safety_match is True
+
+    # Drop dose, frequency, and date from a degraded model output.
+    degraded = WorkflowCarePlanResult(
+        status="needs_review",
+        instructions=[
+            Instruction(
+                id="i1",
+                type="medication",
+                text="Take Metformin",
+                when=None,
+                source_doc="d1",
+                quote="Metformin",
+                ambiguity=None,
+            )
+        ],
+        tasks=[
+            Task(title="Take Metformin", description="Take Metformin.", due=None, priority="high", instruction_ids=["i1"])
+        ],
+        timeline=[],
+        flags=["missing details"],
+        trace=[],
+        safety_report=SafetyReport(status="failed"),
+    )
+    bad = compare_result_to_case(e02, degraded)
+    assert bad.instruction_recall < 1.0
+    assert bad.dose_accuracy == 0.0
+    assert bad.frequency_accuracy == 0.0
+    assert bad.date_accuracy == 0.0
+    assert bad.safety_match is False
+
+    summary = summarize_live_scores([score, bad])
+    md = summary.to_markdown()
+    assert "Live Model Accuracy Scorecard" in md
+    assert "Dose Accuracy" in md
+
+
+def test_swapped_doses_do_not_count_as_correct():
+    case = next(c for c in load_cases(DEFAULT_CASES_FILE) if c.id == "E19")
+    swapped = [
+        case.instructions[0].model_copy(update={"text": "Take Metformin 10 mg", "quote": "Take Metformin 10 mg daily."}),
+        case.instructions[1].model_copy(update={"text": "Take Lisinopril 500 mg", "quote": "Take Lisinopril 500 mg daily."}),
+    ]
+    result = WorkflowCarePlanResult(status="needs_review", instructions=swapped, tasks=[],
+                                    timeline=[], flags=[], trace=[])
+    score = compare_result_to_case(case, result)
+    assert score.instruction_recall == 1.0
+    assert score.dose_accuracy == 0.0
+
+
+def test_incomplete_live_run_does_not_inflate_averages():
+    case = load_cases(DEFAULT_CASES_FILE)[0]
+    result = WorkflowCarePlanResult(status="needs_review", instructions=[], tasks=[],
+                                    timeline=[], flags=["Model unavailable"], trace=[])
+    score = compare_result_to_case(case, result)
+    summary = summarize_live_scores([score])
+    assert not score.execution_complete
+    assert summary.total_cases == 1
+    assert summary.completed_cases == 0
+    assert summary.avg_dose_accuracy == 0

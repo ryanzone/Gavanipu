@@ -288,13 +288,90 @@ def prioritize_plan(
     enriched_tasks = [item[2] for item in scored]
     sorted_tasks = [e.task for e in enriched_tasks]
 
-    # Order timeline entries with parseable exact dates chronologically while keeping
-    # relative/recurring entries in priority order.
-    dated_tasks = [t for t in sorted_tasks if t.due]
-    timeline_indexed = []
-    for pos, t in enumerate(dated_tasks):
-        parsed = parse_timeline_date(t.due)
-        timeline_indexed.append((0 if parsed else 1, parsed or date.max, pos, t))
-    timeline_indexed.sort(key=lambda item: (item[0], item[1], item[2]))
-    timeline = [TimelineItem(when=item[3].due, task_title=item[3].title) for item in timeline_indexed]
+    timeline, _ = build_timeline_and_recurring(enriched_tasks, by_id)
     return Plan(tasks=sorted_tasks, timeline=timeline), enriched_tasks
+
+
+def _is_prerequisite(enriched: EnrichedTask, by_id: dict[str, Instruction]) -> bool:
+    cited = [by_id[iid] for iid in enriched.task.instruction_ids if iid in by_id]
+    text = " ".join(
+        [enriched.task.title, enriched.task.description, enriched.task.due or ""]
+        + [f"{i.text} {i.quote} {i.when or ''}" for i in cited]
+    )
+    return bool(PREREQ_RE.search(text))
+
+
+def _is_recurring_or_ongoing(enriched: EnrichedTask) -> bool:
+    due = enriched.task.due or ""
+    if enriched.category == TaskCategory.red_flag_watch:
+        return True
+    if enriched.date_precision == DatePrecision.exact:
+        return False
+    if enriched.date_precision == DatePrecision.window:
+        return True
+    if enriched.category == TaskCategory.lifestyle and re.search(
+        r"\b(?:from\s+now\s+on|most\s+days|ongoing|long[\s-]?term)\b", due, re.IGNORECASE
+    ):
+        return True
+    return False
+
+
+def build_timeline_and_recurring(
+    enriched_tasks: list[EnrichedTask],
+    by_id: dict[str, Instruction],
+) -> tuple[list[TimelineItem], list[TimelineItem]]:
+    """Build a sensible chronological timeline and a separate recurring/routine list.
+
+    - Exact-dated items are sorted chronologically.
+    - Prerequisite items (e.g. "before that visit") are placed immediately BEFORE the
+      earliest follow-up visit while keeping their exact original wording.
+    - Repeating/ongoing items (daily medicine, walking) and conditional emergency
+      guidance live in ``recurring_items`` instead of cluttering the timeline.
+    """
+    scheduled: list[tuple[int, date, int, EnrichedTask]] = []
+    prerequisites: list[EnrichedTask] = []
+    recurring: list[TimelineItem] = []
+
+    for pos, enriched in enumerate(enriched_tasks):
+        due = enriched.task.due
+        if not due:
+            continue
+        if _is_prerequisite(enriched, by_id) and enriched.date_precision != DatePrecision.exact:
+            prerequisites.append(enriched)
+            continue
+        if _is_recurring_or_ongoing(enriched):
+            recurring.append(TimelineItem(when=due, task_title=enriched.task.title))
+            continue
+        parsed = parse_timeline_date(due)
+        if parsed is not None:
+            scheduled.append((0, parsed, pos, enriched))
+        else:
+            scheduled.append((1, date.max, pos, enriched))
+
+    scheduled.sort(key=lambda item: (item[0], item[1], item[2]))
+
+    timeline: list[TimelineItem] = []
+    placed: set[int] = set()
+    for _, _, _, enriched in scheduled:
+        if enriched.category == TaskCategory.appointment:
+            visit_ids = set(enriched.task.instruction_ids)
+            for index, pre in enumerate(prerequisites):
+                if index in placed:
+                    continue
+                source_docs = {by_id[i].source_doc for i in pre.task.instruction_ids if i in by_id}
+                visits = {
+                    i.id for i in by_id.values()
+                    if i.type == InstructionType.follow_up and i.source_doc in source_docs
+                }
+                if len(visits) == 1 and visits <= visit_ids:
+                    timeline.append(TimelineItem(when=pre.task.due, task_title=pre.task.title))
+                    placed.add(index)
+        timeline.append(TimelineItem(when=enriched.task.due, task_title=enriched.task.title))
+
+    # Preserve unlinked relative instructions without assigning them to a visit.
+    timeline.extend(
+        TimelineItem(when=pre.task.due, task_title=pre.task.title)
+        for index, pre in enumerate(prerequisites) if index not in placed
+    )
+
+    return timeline, recurring

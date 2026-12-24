@@ -64,7 +64,38 @@ def test_red_flag_beats_med_beats_lifestyle_and_rebuilds_timeline():
         PriorityLevel.high,
         PriorityLevel.low,
     ]
-    assert [item.task_title for item in updated.timeline] == ["ER Warning", "Metformin", "Walk"]
+    assert updated.timeline == []
+
+
+def test_prerequisite_test_comes_before_appointment_and_recurring_is_separate():
+    from workflow.prioritizer import build_timeline_and_recurring
+
+    state = AgentState(
+        profile=PatientProfile(),
+        documents=[],
+        instructions=[
+            _inst("i1", "follow_up", "Return to the diabetes clinic", "12 January 2027"),
+            _inst("i2", "test", "Get a fasting blood sugar test before that visit", "before that visit"),
+            _inst("i3", "medication", "Metformin 500 mg", "twice daily"),
+            _inst("i4", "activity", "Walk for 30 minutes", "on most days"),
+        ],
+        plan=Plan(
+            tasks=[
+                _task("Diabetes clinic", ["i1"], due="12 January 2027"),
+                _task("Blood sugar test", ["i2"], due="before that visit"),
+                _task("Metformin", ["i3"], due="twice daily"),
+                _task("Walk", ["i4"], due="on most days"),
+            ],
+            timeline=[],
+        ),
+    )
+    updated, enriched = prioritize_plan(state)
+    assert [(item.task_title, item.when) for item in updated.timeline] == [
+        ("Blood sugar test", "before that visit"),
+        ("Diabetes clinic", "12 January 2027"),
+    ]
+    _, recurring = build_timeline_and_recurring(enriched, {i.id: i for i in state.instructions})
+    assert [item.task_title for item in recurring] == ["Metformin", "Walk"]
 
 
 def test_high_risk_med_and_prerequisite_lab_boosted():
@@ -127,5 +158,5 @@ def test_from_now_on_does_not_get_urgent_boost_and_timeline_sorts_chronologicall
     updated, enriched = prioritize_plan(state)
     sweets = next(e for e in enriched if e.task.title == "Sweets")
     assert sweets.priority_level == PriorityLevel.low
-    # Chronological timeline order: 10 Jan before 20 Jan, then undated/relative ("from now on").
-    assert [item.task_title for item in updated.timeline] == ["Primary care", "Cardiology", "Sweets"]
+    # Chronological timeline order: 10 Jan before 20 Jan; ongoing lifestyle ("from now on") separated out.
+    assert [item.task_title for item in updated.timeline] == ["Primary care", "Cardiology"]

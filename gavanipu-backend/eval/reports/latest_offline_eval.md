@@ -1,6 +1,6 @@
 # Gavanipu Safety & Care-Plan Eval Scorecard (offline)
 
-- Generated: `2026-12-24T14:03:12+00:00`
+- Generated: `2026-12-24T18:32:38+00:00`
 - Cases passed: **20/20** (100.0%)
 
 ## Key Metrics

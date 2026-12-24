@@ -6,9 +6,9 @@ Kept separate from schemas/care_plan.py so Ryan's Task.priority Literal
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from schemas.care_plan import CarePlanResult, Task
+from schemas.care_plan import CarePlanResult, Task, TimelineItem
 
 
 class PriorityLevel(str, Enum):
@@ -95,6 +95,18 @@ class EnrichedTask(BaseModel):
     safety_notes: list[str] = Field(default_factory=list)
 
 
+class AppointmentItem(BaseModel):
+    id: str
+    kind: Literal["appointment", "test"]
+    title: str
+    when: str | None = None
+    date_precision: DatePrecision = DatePrecision.unspecified
+    source_doc: str | None = None
+    instruction_ids: list[str] = Field(default_factory=list)
+    to_bring_or_do: list[str] = Field(default_factory=list)
+    questions_for_clinician: list[str] = Field(default_factory=list)
+
+
 class SafetyReport(BaseModel):
     status: Literal["passed", "failed"]
     findings: list[SafetyFinding] = Field(default_factory=list)
@@ -102,6 +114,8 @@ class SafetyReport(BaseModel):
     missing_info: list[str] = Field(default_factory=list)
     contradictions: list[str] = Field(default_factory=list)
     enriched_tasks: list[EnrichedTask] = Field(default_factory=list)
+    recurring_items: list[TimelineItem] = Field(default_factory=list)
+    appointments: list[AppointmentItem] = Field(default_factory=list)
     summary: str = ""
 
     def flag_messages(self, include_info: bool = False) -> list[str]:
@@ -115,3 +129,14 @@ class WorkflowCarePlanResult(CarePlanResult):
     """The existing result with structured workflow findings for review."""
 
     safety_report: SafetyReport | None = None
+    appointments: list[AppointmentItem] = Field(default_factory=list)
+    recurring_items: list[TimelineItem] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _populate_workflow_views(self) -> "WorkflowCarePlanResult":
+        if self.safety_report is not None:
+            if not self.appointments and self.safety_report.appointments:
+                self.appointments = list(self.safety_report.appointments)
+            if not self.recurring_items and self.safety_report.recurring_items:
+                self.recurring_items = list(self.safety_report.recurring_items)
+        return self
