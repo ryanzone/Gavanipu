@@ -29,6 +29,12 @@ EXPLICIT_MED_CHANGE_RE = re.compile(
 )
 NEGATION_PREFIX_RE = re.compile(r"\b(?:do\s+not|don't|never|avoid)\s+(?:ever\s+)?$", re.IGNORECASE)
 CRITICAL_TYPES = {InstructionType.warning_sign, InstructionType.medication}
+# "If you have chest pain" is a condition and "you have an appointment" is
+# scheduling. Neither tells the patient what is wrong with them.
+CONDITION_PREFIX_RE = re.compile(r"\b(?:if|when|whenever|unless|in\s+case|should)\s+$", re.IGNORECASE)
+APPOINTMENT_TAIL_RE = re.compile(
+    r"^\s*(?:an?|your)\s+(?:[\w-]+\s+){0,2}(?:appointment|visit)\b", re.IGNORECASE
+)
 
 
 _PRE_DRUG_GAP_RE = re.compile(r"^\s*(?:of\s+)?$", re.IGNORECASE)
@@ -99,6 +105,11 @@ def evaluate_safety_rules(
         for match in DIAGNOSIS_ASSERTION_RE.finditer(task_text):
             # A shared prefix such as "you have" cannot support a different diagnosis.
             tail = re.split(r"[.!?;\n]", task_text[match.end():], maxsplit=1)[0]
+            if match.group(0).casefold().startswith("you") and (
+                CONDITION_PREFIX_RE.search(task_text[:match.start()])
+                or APPOINTMENT_TAIL_RE.match(tail)
+            ):
+                continue
             phrase = " ".join((match.group(0) + tail).split())
             if phrase.casefold() not in source_blob:
                 findings.append(SafetyFinding(

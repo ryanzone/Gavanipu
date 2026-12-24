@@ -154,6 +154,18 @@ def _action_polarity(text: str) -> set[str]:
     return polarity
 
 
+def _drug_polarity(text: str, drug: str) -> set[str]:
+    """Polarity towards one drug: "take <drug>" counts, "avoid <something else>" does not."""
+    name = re.escape(drug)
+    about_drug = re.sub(rf"\bavoid\s+(?!(?:taking\s+)?{name}\b)\w+", "", text, flags=re.IGNORECASE)
+    polarity = _action_polarity(about_drug)
+    take = rf"\b(?:take|use)\s+(?:your\s+)?(?:\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|units?)\s+(?:of\s+)?)?{name}\b"
+    for match in re.finditer(take, text, re.IGNORECASE):
+        if not _NEG_ACTION_PREFIX_RE.search(text[max(0, match.start() - 25):match.start()]):
+            polarity.add("positive")
+    return polarity
+
+
 def _norm_date(text: str) -> str:
     parsed = parse_timeline_date(text)
     if parsed is not None:
@@ -182,8 +194,8 @@ def _check_medication_contradictions(instructions: list[Instruction]) -> list[di
     for drug, items in by_drug.items():
         if len(items) < 2:
             continue
-        pos = [i for i in items if "positive" in _action_polarity(f"{i.text} {i.quote}")]
-        neg = [i for i in items if "negative" in _action_polarity(f"{i.text} {i.quote}")]
+        pos = [i for i in items if "positive" in _drug_polarity(f"{i.text}. {i.quote}", drug)]
+        neg = [i for i in items if "negative" in _drug_polarity(f"{i.text}. {i.quote}", drug)]
         if pos and neg:
             ids = sorted({i.id for i in pos + neg if i.id})
             issues.append({
