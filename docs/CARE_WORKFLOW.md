@@ -21,6 +21,9 @@ python -m pytest -q
 python -m eval.run_eval --offline
 ```
 
+For an end-to-end smoke run against the configured LLM endpoint once `.env`
+is set up, run `python -m eval.run_eval --live --report-dir eval/reports`.
+
 The offline cases exercise deterministic checks using fictional notes. They
 include missing instructions, conflicting dates and doses, unsupported changes,
 and swapped medication doses. The grounding metric checks that cited quotes
