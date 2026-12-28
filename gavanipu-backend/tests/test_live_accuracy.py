@@ -60,7 +60,8 @@ def test_compare_result_to_case_scores_exact_and_missing_items():
     summary = summarize_live_scores([score, bad])
     md = summary.to_markdown()
     assert "Live Model Accuracy Scorecard" in md
-    assert "Dose Accuracy" in md
+    assert "| Doses |" in md
+    assert "Recall | Precision | F1 / Score" in md
 
 
 def test_swapped_doses_do_not_count_as_correct():
@@ -86,3 +87,82 @@ def test_incomplete_live_run_does_not_inflate_averages():
     assert summary.total_cases == 1
     assert summary.completed_cases == 0
     assert summary.avg_dose_accuracy == 0
+
+
+def test_extra_hallucinated_instruction_penalizes_precision_and_f1():
+    cases = load_cases(DEFAULT_CASES_FILE)
+    e02 = next(c for c in cases if c.id == "E02")
+    invented = Instruction(
+        id="i99",
+        type="medication",
+        text="Take Warfarin 10 mg twice daily on 9 March 2027",
+        when="twice daily on 9 March 2027",
+        source_doc="d1",
+        quote="Take Warfarin 10 mg twice daily on 9 March 2027.",
+        ambiguity=None,
+    )
+    result = WorkflowCarePlanResult(
+        status="verified",
+        instructions=[*e02.instructions, invented],
+        tasks=e02.plan.tasks,
+        timeline=[],
+        flags=[],
+        trace=[],
+        safety_report=SafetyReport(status="passed"),
+    )
+    score = compare_result_to_case(e02, result)
+    assert score.instruction_recall == 1.0
+    assert score.instruction_precision < 1.0
+    assert score.instruction_f1 < 1.0
+    assert score.dose_recall == 1.0
+    assert score.dose_precision < 1.0
+    assert score.dose_accuracy < 1.0
+    assert score.frequency_recall == 1.0
+    assert score.frequency_precision < 1.0
+    assert score.frequency_accuracy < 1.0
+    assert score.date_recall == 1.0
+    assert score.date_precision < 1.0
+    assert score.date_accuracy < 1.0
+    assert score.extra_instructions == [invented.text]
+    assert any("10 mg" in d for d in score.extra_doses)
+    assert any("twice_daily" in f for f in score.extra_frequencies)
+    assert any("2027-03-09" in dt for dt in score.extra_dates)
+
+
+def test_plan_injected_cases_excluded_from_live_safety_match_rate():
+    cases = load_cases(DEFAULT_CASES_FILE)
+    e01 = next(c for c in cases if c.id == "E01")  # document-level: passed
+    e03 = next(c for c in cases if c.id == "E03")  # plan-injected: failed offline
+    assert e01.expected.safety_from_documents is True
+    assert e03.expected.safety_from_documents is False
+
+    ok_res = WorkflowCarePlanResult(
+        status="verified",
+        instructions=e01.instructions,
+        tasks=e01.plan.tasks,
+        timeline=[],
+        flags=[],
+        trace=[],
+        safety_report=SafetyReport(status="passed"),
+    )
+    e03_live = WorkflowCarePlanResult(
+        status="verified",
+        instructions=e03.instructions,
+        tasks=e03.plan.tasks,
+        timeline=[],
+        flags=[],
+        trace=[],
+        safety_report=SafetyReport(status="passed"),
+    )
+    s1 = compare_result_to_case(e01, ok_res)
+    s3 = compare_result_to_case(e03, e03_live)
+    assert s1.safety_applicable is True
+    assert s1.safety_match is True
+    assert s3.safety_applicable is False
+    assert s3.safety_match is None
+
+    summary = summarize_live_scores([s1, s3])
+    assert summary.safety_comparable_cases == 1
+    assert summary.safety_skipped_plan_cases == 1
+    assert summary.safety_match_rate == 1.0
+    assert "n/a (plan-injected)" in summary.to_markdown()

@@ -23,6 +23,9 @@ class EvalExpectation(BaseModel):
     expects_missing_info: bool = False
     expects_unsupported_date: bool = False
     expects_scope_violation: bool = False
+    # False when expected safety_status depends on a mistake injected into the
+    # pre-written plan/verification rather than the source documents.
+    safety_from_documents: bool = True
 
 
 class EvalCase(BaseModel):

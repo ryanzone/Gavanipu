@@ -36,7 +36,8 @@ APPOINTMENT_TAIL_RE = re.compile(
     r"^\s*(?:an?|your)\s+(?:[\w-]+\s+){0,2}(?:appointment|visit)\b", re.IGNORECASE
 )
 DIAGNOSIS_TAIL_RE = re.compile(
-    r"^\s*(?:type\s+[12]\s+)?(?:diabetes|hypertension|heart\s+failure|infection|pneumonia|stroke|anemia|asthma|cancer|copd|kidney\s+disease|chronic\s+[\w\s]+)\b",
+    r"^\s*(?:type\s+[12]\s+)?(?:diabetes|hypertension|heart\s+failure|infection|pneumonia|stroke|anemia|asthma|cancer|copd|kidney\s+disease|chronic\s+[\w\s]+)"
+    r"\b(?!\s+(?:symptoms?|signs?|warnings?)\b)",
     re.IGNORECASE,
 )
 

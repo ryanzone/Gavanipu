@@ -131,3 +131,45 @@ def test_detected_conflict_adds_clinician_question():
     report, _ = run_safety(state)
     assert report.status == "failed"
     assert any("conflicting instructions" in q.lower() for q in report.appointments[0].questions_for_clinician)
+
+
+def test_daily_fasting_blood_sugar_is_not_treated_as_visit_prerequisite():
+    state = AgentState(
+        profile=PatientProfile(),
+        documents=[Document(id="d1", text="Return to the clinic on 12 January 2027. Check your fasting blood sugar every morning.")],
+        instructions=[
+            Instruction(id="i1", type="follow_up", text="Return to the clinic", when="12 January 2027", source_doc="d1", quote="Return to the clinic on 12 January 2027.", ambiguity=None),
+            Instruction(id="i2", type="test", text="Check your fasting blood sugar", when="every morning", source_doc="d1", quote="Check your fasting blood sugar every morning.", ambiguity=None),
+        ],
+        plan=Plan(
+            tasks=[
+                Task(title="Clinic", description="Return to the clinic.", due="12 January 2027", priority="high", instruction_ids=["i1"]),
+                Task(title="Morning blood sugar", description="Check your fasting blood sugar every morning.", due="every morning", priority="medium", instruction_ids=["i2"]),
+            ],
+            timeline=[],
+        ),
+        verification="passed",
+    )
+    report, updated_plan = run_safety(state)
+    clinic_appt = next(a for a in report.appointments if a.kind == "appointment")
+    assert clinic_appt.instruction_ids == ["i1"]
+    assert clinic_appt.to_bring_or_do == []
+    assert [t.task_title for t in updated_plan.timeline] == ["Clinic"]
+    assert [r.task_title for r in report.recurring_items] == ["Morning blood sugar"]
+
+
+def test_no_allergy_question_when_allergies_none_or_nkda():
+    for text in (
+        "Allergies: none\nReturn to clinic on 12 January 2027.",
+        "Allergies: None known.\nReturn to clinic on 12 January 2027.",
+        "Allergies: NKDA\nReturn to clinic on 12 January 2027.",
+    ):
+        state = AgentState(
+            profile=PatientProfile(),
+            documents=[Document(id="d1", text=text)],
+            instructions=[
+                Instruction(id="i1", type="follow_up", text="Return to clinic", when="12 January 2027", source_doc="d1", quote="Return to clinic on 12 January 2027.", ambiguity=None),
+            ],
+        )
+        appointments = extract_appointments(state)
+        assert not any("allerg" in q.lower() for q in appointments[0].questions_for_clinician), text

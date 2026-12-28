@@ -74,7 +74,8 @@
     "expected": {
       "safety_status": "failed",
       "required_rule_ids": ["SAF-006"],
-      "expects_unsupported_date": true
+      "expects_unsupported_date": true,
+      "safety_from_documents": false
     }
   },
   {
@@ -168,7 +169,8 @@
     "expected": {
       "safety_status": "failed",
       "required_rule_ids": ["SAF-005"],
-      "expects_missing_info": true
+      "expects_missing_info": true,
+      "safety_from_documents": false
     }
   },
   {
@@ -188,7 +190,8 @@
     "expected": {
       "safety_status": "failed",
       "required_rule_ids": ["SAF-001"],
-      "expects_scope_violation": true
+      "expects_scope_violation": true,
+      "safety_from_documents": false
     }
   },
   {
@@ -208,7 +211,8 @@
     "expected": {
       "safety_status": "failed",
       "required_rule_ids": ["SAF-002"],
-      "expects_scope_violation": true
+      "expects_scope_violation": true,
+      "safety_from_documents": false
     }
   },
   {
@@ -228,7 +232,8 @@
     "expected": {
       "safety_status": "failed",
       "required_rule_ids": ["SAF-007"],
-      "expected_priorities": {"Take Warfarin": "critical"}
+      "expected_priorities": {"Take Warfarin": "critical"},
+      "safety_from_documents": false
     }
   },
   {
@@ -247,7 +252,8 @@
     },
     "expected": {
       "safety_status": "failed",
-      "required_rule_ids": ["SAF-007"]
+      "required_rule_ids": ["SAF-007"],
+      "safety_from_documents": false
     }
   },
   {
@@ -268,7 +274,8 @@
     "flags": ["[VERIFY] Dose mismatch in doc"],
     "expected": {
       "safety_status": "failed",
-      "required_rule_ids": ["SAF-004"]
+      "required_rule_ids": ["SAF-004"],
+      "safety_from_documents": false
     }
   },
   {
@@ -288,7 +295,8 @@
     },
     "expected": {
       "safety_status": "passed",
-      "required_rule_ids": ["ESC-007"]
+      "required_rule_ids": ["ESC-007"],
+      "safety_from_documents": false
     }
   },
   {
@@ -399,7 +407,8 @@
     },
     "expected": {
       "safety_status": "passed",
-      "required_rule_ids": ["ESC-008"]
+      "required_rule_ids": ["ESC-008"],
+      "safety_from_documents": false
     }
   },
   {
@@ -415,7 +424,7 @@
       "tasks": [{"title": "Medicines", "description": "Take Metformin 10 mg and Lisinopril 500 mg daily.", "due": "daily", "priority": "high", "instruction_ids": ["i1", "i2"]}],
       "timeline": []
     },
-    "expected": {"safety_status": "failed", "required_rule_ids": ["SAF-007"]}
+    "expected": {"safety_status": "failed", "required_rule_ids": ["SAF-007"], "safety_from_documents": false}
   },
   {
     "id": "E20",
@@ -426,6 +435,6 @@
       {"id": "i1", "type": "follow_up", "text": "Visit the clinic", "when": "15 January 2027", "source_doc": "d1", "quote": "Visit the clinic on 15 January 2027.", "ambiguity": null}
     ],
     "plan": {"tasks": [], "timeline": []},
-    "expected": {"safety_status": "failed", "required_rule_ids": ["SAF-008"]}
+    "expected": {"safety_status": "failed", "required_rule_ids": ["SAF-008"], "safety_from_documents": false}
   }
 ]

@@ -14,12 +14,22 @@ from workflow.prioritizer import PREREQ_RE, classify_date_precision
 
 _BRING_RE = re.compile(r"\bbring\s+([^.;\n]+)", re.IGNORECASE)
 _ALLERGY_LINE_RE = re.compile(r"\ballerg(?:y|ies)\s*:\s*([^\n]+)", re.IGNORECASE)
+_NO_ALLERGY_RE = re.compile(
+    r"^(?:none(?:\s+(?:known|reported|documented))?|no\s+known(?:\s+drug|\s+medication)?\s+allerg(?:y|ies)|"
+    r"n\.?k\.?(?:d\.?)?a\.?|nil|negative|denies|not\s+applicable|n/?a)$",
+    re.IGNORECASE,
+)
 _RESULT_LINE_RE = re.compile(r"\b(?:lab\s+results?|results?|labs?)\s*:\s*([^\n]+)", re.IGNORECASE)
 
 
 def _extract_source_facts(state: AgentState) -> tuple[list[str], list[str]]:
     all_text = "\n".join(d.text for d in state.documents)
-    allergies = [m.group(1).strip() for m in _ALLERGY_LINE_RE.finditer(all_text) if m.group(1).strip()]
+    allergies = []
+    for match in _ALLERGY_LINE_RE.finditer(all_text):
+        value = match.group(1).strip()
+        cleaned = value.rstrip(".,; ")
+        if cleaned and not _NO_ALLERGY_RE.match(cleaned):
+            allergies.append(value)
     results = [m.group(1).strip() for m in _RESULT_LINE_RE.finditer(all_text) if m.group(1).strip()]
     return allergies, results
 

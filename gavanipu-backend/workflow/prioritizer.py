@@ -60,7 +60,7 @@ HIGH_RISK_MED_RE = re.compile(
 PREREQ_RE = re.compile(
     r"\b(before\s+(?:that|the|your)\s+(?:visit|appointment|follow[\s-]?up)|"
     r"prior\s+to\s+(?:the|your|that)\s+(?:visit|appointment|follow[\s-]?up)|"
-    r"bring\s+(?:to|results)|fasting\s+blood)\b",
+    r"bring\s+(?:to|results))\b",
     re.IGNORECASE,
 )
 WITHIN_DAYS_RE = re.compile(r"\bwithin\s+(\d+)\s+(hour|hours|hr|hrs|day|days|week|weeks)\b", re.IGNORECASE)

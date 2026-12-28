@@ -325,3 +325,25 @@ def test_conditional_symptom_with_asthma_is_not_blocked():
     )
     report, _ = run_safety(state)
     assert not any(f.rule_id == "SAF-001" for f in report.findings)
+
+
+def test_stroke_symptoms_warning_sign_is_not_blocked_as_diagnosis():
+    state = _state(
+        "Go to the emergency department for stroke symptoms.",
+        [Instruction(id="i1", type="warning_sign", text="Go to the emergency department for stroke symptoms", when="immediately", source_doc="d1", quote="Go to the emergency department for stroke symptoms.", ambiguity=None)],
+        [Task(title="Stroke warning", description="If you have stroke symptoms, go to the emergency department.", due="immediately", priority="high", instruction_ids=["i1"])],
+    )
+    report, _ = run_safety(state)
+    assert report.status == "passed"
+    assert not any(f.rule_id == "SAF-001" for f in report.findings)
+
+
+def test_if_your_sugar_is_high_you_have_diabetes_is_still_blocked():
+    state = _state(
+        "Check your blood sugar daily.",
+        [Instruction(id="i1", type="test", text="Check your blood sugar", when="daily", source_doc="d1", quote="Check your blood sugar daily.", ambiguity=None)],
+        [Task(title="Blood sugar", description="If your sugar is high, you have diabetes.", due="daily", priority="medium", instruction_ids=["i1"])],
+    )
+    report, _ = run_safety(state)
+    assert report.status == "failed"
+    assert any(f.rule_id == "SAF-001" for f in report.findings)
