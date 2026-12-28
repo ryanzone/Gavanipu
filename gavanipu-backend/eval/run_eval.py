@@ -45,6 +45,9 @@ def main() -> int:
     parser.add_argument("--report-dir", type=Path, default=None, help="Directory to write JSON and Markdown scorecards.")
     args = parser.parse_args()
 
+    if args.limit is not None and args.limit < 1:
+        parser.error("--limit must be at least 1.")
+
     if args.live:
         return _run_live(args.cases, args.report_dir, limit=args.limit)
 

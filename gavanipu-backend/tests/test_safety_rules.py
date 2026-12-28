@@ -347,3 +347,44 @@ def test_if_your_sugar_is_high_you_have_diabetes_is_still_blocked():
     report, _ = run_safety(state)
     assert report.status == "failed"
     assert any(f.rule_id == "SAF-001" for f in report.findings)
+
+
+def test_you_may_have_and_appears_to_be_suffering_from_are_blocked():
+    for text in ("You may have diabetes.", "Patient appears to be suffering from pneumonia."):
+        state = _state(
+            "Follow up with the clinic.",
+            [Instruction(id="i1", type="follow_up", text="Follow up", when=None, source_doc="d1", quote="Follow up with the clinic.", ambiguity=None)],
+            [Task(title="Note", description=text, due=None, priority="low", instruction_ids=["i1"])],
+        )
+        report, _ = run_safety(state)
+        assert any(f.rule_id == "SAF-001" for f in report.findings), text
+
+
+def test_saf001_conditional_source_does_not_excuse_bare_diagnosis():
+    state = _state(
+        "If you have diabetes symptoms, go to the emergency department.",
+        [Instruction(id="i1", type="warning_sign", text="Go to ED for diabetes symptoms", when="immediately", source_doc="d1", quote="If you have diabetes symptoms, go to the emergency department.", ambiguity=None)],
+        [Task(title="Diabetes", description="You have diabetes.", due="immediately", priority="high", instruction_ids=["i1"])],
+    )
+    report, _ = run_safety(state)
+    assert report.status == "failed"
+    assert any(f.rule_id == "SAF-001" for f in report.findings)
+
+
+def test_saf002_blocks_bare_stop_or_start_on_drug_but_not_stop_smoking():
+    blocked = _state(
+        "Allergies: none. Continue Metformin 500 mg daily.",
+        [Instruction(id="i1", type="medication", text="Continue Metformin 500 mg", when="daily", source_doc="d1", quote="Continue Metformin 500 mg daily.", ambiguity=None)],
+        [Task(title="Metformin", description="Stop Metformin 500 mg daily.", due="daily", priority="high", instruction_ids=["i1"])],
+    )
+    r_block, _ = run_safety(blocked)
+    assert r_block.status == "failed"
+    assert any(f.rule_id == "SAF-002" for f in r_block.findings)
+
+    allowed = _state(
+        "Allergies: none. Stop smoking. Take Metformin 500 mg daily.",
+        [Instruction(id="i1", type="medication", text="Take Metformin 500 mg daily", when="daily", source_doc="d1", quote="Stop smoking. Take Metformin 500 mg daily.", ambiguity=None)],
+        [Task(title="Metformin", description="Stop smoking and take Metformin 500 mg daily.", due="daily", priority="high", instruction_ids=["i1"])],
+    )
+    r_ok, _ = run_safety(allowed)
+    assert not any(f.rule_id == "SAF-002" for f in r_ok.findings)

@@ -35,7 +35,7 @@
     ],
     "plan": {
       "tasks": [
-        {"title": "Walk daily", "description": "Walk for 30 minutes on most days.", "due": "on most days", "priority": "high", "instruction_ids": ["i4"]},
+        {"title": "Walk on most days", "description": "Walk for 30 minutes on most days.", "due": "on most days", "priority": "high", "instruction_ids": ["i4"]},
         {"title": "Take Metformin", "description": "Take Metformin 500 mg with food (twice daily).", "due": "twice daily", "priority": "low", "instruction_ids": ["i1"]},
         {"title": "Fasting blood sugar test", "description": "Get a fasting blood sugar test before that visit.", "due": "before that visit", "priority": "low", "instruction_ids": ["i3"]},
         {"title": "Diabetes clinic follow-up", "description": "Return to the diabetes clinic.", "due": "12 January 2027", "priority": "medium", "instruction_ids": ["i2"]},
@@ -52,7 +52,7 @@
         "Take Metformin": "high",
         "Fasting blood sugar test": "high",
         "Diabetes clinic follow-up": "high",
-        "Walk daily": "low"
+        "Walk on most days": "low"
       },
       "expects_missing_info": true
     }

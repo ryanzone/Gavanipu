@@ -9,34 +9,38 @@ import re
 
 from graph.state import AgentState
 from schemas.care_plan import Instruction, InstructionType
+from workflow.consistency import (
+    ALLERGY_LINE_RE,
+    NO_VALUE_RE,
+    RESULT_LINE_RE,
+    extract_header_values,
+)
 from workflow.contracts import AppointmentItem, DatePrecision
-from workflow.prioritizer import PREREQ_RE, classify_date_precision
+from workflow.prioritizer import PREREQ_RE, classify_date_precision, match_prerequisite_visit
 
 _BRING_RE = re.compile(r"\bbring\s+([^.;\n]+)", re.IGNORECASE)
-_ALLERGY_LINE_RE = re.compile(r"\ballerg(?:y|ies)\s*:\s*([^\n]+)", re.IGNORECASE)
-_NO_ALLERGY_RE = re.compile(
-    r"^(?:none(?:\s+(?:known|reported|documented))?|no\s+known(?:\s+drug|\s+medication)?\s+allerg(?:y|ies)|"
-    r"n\.?k\.?(?:d\.?)?a\.?|nil|negative|denies|not\s+applicable|n/?a)$",
-    re.IGNORECASE,
-)
-_RESULT_LINE_RE = re.compile(r"\b(?:lab\s+results?|results?|labs?)\s*:\s*([^\n]+)", re.IGNORECASE)
+_NEG_BRING_RE = re.compile(r"\b(?:do\s+not|don't|never|no\s+need\s+to|avoid)\s+$", re.IGNORECASE)
 
 
 def _extract_source_facts(state: AgentState) -> tuple[list[str], list[str]]:
     all_text = "\n".join(d.text for d in state.documents)
-    allergies = []
-    for match in _ALLERGY_LINE_RE.finditer(all_text):
-        value = match.group(1).strip()
-        cleaned = value.rstrip(".,; ")
-        if cleaned and not _NO_ALLERGY_RE.match(cleaned):
-            allergies.append(value)
-    results = [m.group(1).strip() for m in _RESULT_LINE_RE.finditer(all_text) if m.group(1).strip()]
+    allergies = [
+        value for value in extract_header_values(all_text, ALLERGY_LINE_RE)
+        if not NO_VALUE_RE.match(value)
+    ]
+    results = [
+        value for value in extract_header_values(all_text, RESULT_LINE_RE)
+        if not NO_VALUE_RE.match(value)
+    ]
     return allergies, results
 
 
 def _bring_items_from(inst: Instruction) -> list[str]:
     items: list[str] = []
     for match in _BRING_RE.finditer(inst.quote):
+        prefix = inst.quote[max(0, match.start() - 25):match.start()]
+        if _NEG_BRING_RE.search(prefix):
+            continue
         phrase = match.group(0).strip().rstrip(".")
         if phrase and phrase not in items:
             items.append(phrase)
@@ -103,10 +107,11 @@ def extract_appointments(state: AgentState, has_conflicts: bool = False) -> list
         # Link prerequisite tests only when the document explicitly says "before that visit" / etc.
         has_prereq = False
         for test in prereq_tests:
-            # A generic "that visit" only identifies a visit when there is
-            # exactly one follow-up in the same document.
+            # Resolve by unique follow-up in the same doc, or by an explicit clinic name
+            # like "before the cardiology visit". Never guess when ambiguous.
             same_doc = [f for f in follow_ups if f.source_doc == test.source_doc]
-            if len(same_doc) != 1 or same_doc[0].id != inst.id:
+            target = match_prerequisite_visit(f"{test.text} {test.quote} {test.when or ''}", same_doc)
+            if target is None or target.id != inst.id:
                 continue
             has_prereq = True
             label = f"{test.text} ({test.when})" if test.when else test.text

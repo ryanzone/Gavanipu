@@ -173,3 +173,67 @@ def test_no_allergy_question_when_allergies_none_or_nkda():
         )
         appointments = extract_appointments(state)
         assert not any("allerg" in q.lower() for q in appointments[0].questions_for_clinician), text
+
+
+def test_no_result_question_when_results_none_and_named_visit_links_correctly():
+    st_none = AgentState(
+        profile=PatientProfile(),
+        documents=[Document(id="d1", text="Results: none\nReturn to clinic on 12 January 2027.")],
+        instructions=[
+            Instruction(id="i1", type="follow_up", text="Return to clinic", when="12 January 2027", source_doc="d1", quote="Return to clinic on 12 January 2027.", ambiguity=None),
+        ],
+    )
+    assert extract_appointments(st_none)[0].questions_for_clinician == []
+
+    # When two visits exist in the same doc, "before the cardiology visit" links uniquely to cardiology.
+    st_named = AgentState(
+        profile=PatientProfile(),
+        documents=[Document(id="d1", text="Diabetes clinic on 12 January 2027. Cardiology clinic on 20 January 2027. Get an ECG before the cardiology visit.")],
+        instructions=[
+            Instruction(id="i1", type="follow_up", text="Diabetes clinic", when="12 January 2027", source_doc="d1", quote="Diabetes clinic on 12 January 2027.", ambiguity=None),
+            Instruction(id="i2", type="follow_up", text="Cardiology clinic", when="20 January 2027", source_doc="d1", quote="Cardiology clinic on 20 January 2027.", ambiguity=None),
+            Instruction(id="i3", type="test", text="Get an ECG", when="before the cardiology visit", source_doc="d1", quote="Get an ECG before the cardiology visit.", ambiguity=None),
+        ],
+        plan=Plan(
+            tasks=[
+                Task(title="Diabetes", description="Diabetes clinic.", due="12 January 2027", priority="high", instruction_ids=["i1"]),
+                Task(title="Cardiology", description="Cardiology clinic.", due="20 January 2027", priority="high", instruction_ids=["i2"]),
+                Task(title="ECG", description="Get an ECG before the cardiology visit.", due="before the cardiology visit", priority="high", instruction_ids=["i3"]),
+            ],
+            timeline=[],
+        ),
+        verification="passed",
+    )
+    report, updated_plan = run_safety(st_named)
+    appts = {a.title: a for a in report.appointments if a.kind == "appointment"}
+    assert appts["Diabetes clinic"].instruction_ids == ["i1"]
+    assert appts["Cardiology clinic"].instruction_ids == ["i2", "i3"]
+    assert [(t.task_title, t.when) for t in updated_plan.timeline] == [
+        ("Diabetes", "12 January 2027"),
+        ("ECG", "before the cardiology visit"),
+        ("Cardiology", "20 January 2027"),
+    ]
+
+
+def test_single_line_headers_and_negated_bring_are_handled_cleanly():
+    st_single = AgentState(
+        profile=PatientProfile(),
+        documents=[Document(id="d1", text="Allergies: none. Result: HbA1c 8.1%. Return to clinic on 12 January 2027. Do not bring old pills. Bring your ID.")],
+        instructions=[
+            Instruction(
+                id="i1",
+                type="follow_up",
+                text="Return to clinic",
+                when="12 January 2027",
+                source_doc="d1",
+                quote="Return to clinic on 12 January 2027. Do not bring old pills. Bring your ID.",
+                ambiguity=None,
+            ),
+        ],
+    )
+    appt = extract_appointments(st_single)[0]
+    assert appt.to_bring_or_do == ["Bring your ID"]
+    assert not any("allerg" in q.lower() for q in appt.questions_for_clinician)
+    assert appt.questions_for_clinician == [
+        "Could you explain what my recorded result (HbA1c 8.1%) means for my follow-up plan?"
+    ]

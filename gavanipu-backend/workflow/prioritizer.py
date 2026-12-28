@@ -15,13 +15,14 @@ _MONTHS = (
     r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
 )
 EXACT_DATE_RE = re.compile(
-    rf"\b(?:\d{{1,2}}\s+(?:{_MONTHS})(?:\s+\d{{4}})?|(?:{_MONTHS})\s+\d{{1,2}}(?:,?\s+\d{{4}})?|"
+    rf"\b(?:\d{{1,2}}(?:st|nd|rd|th)?\s+(?:{_MONTHS})(?:\s+\d{{4}})?|"
+    rf"(?:{_MONTHS})\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?|"
     rf"\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}/\d{{1,2}}/\d{{2,4}})\b",
     re.IGNORECASE,
 )
 RELATIVE_DATE_RE = re.compile(
-    r"\b(before\s+(?:that|the|your)\s+(?:visit|appointment|follow[\s-]?up)|"
-    r"prior\s+to\s+(?:the|your|that)\s+(?:visit|appointment|follow[\s-]?up)|"
+    r"\b(before\s+(?:that|the|your)\s+(?:[a-z][a-z\-]{1,20}\s+){0,2}(?:visit|appointment|follow[\s-]?up)|"
+    r"prior\s+to\s+(?:the|your|that)\s+(?:[a-z][a-z\-]{1,20}\s+){0,2}(?:visit|appointment|follow[\s-]?up)|"
     r"after\s+discharge|next\s+(?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|"
     r"tomorrow|today|within\s+\d+\s+(?:hour|hours|hr|hrs|day|days|week|weeks)|"
     r"in\s+\d+\s+(?:hour|hours|day|days|week|weeks|month|months)|"
@@ -31,8 +32,8 @@ RELATIVE_DATE_RE = re.compile(
 # Relative phrases that represent scheduling windows needing human date confirmation
 # (excludes emergency immediacy such as "go to ER immediately").
 SCHEDULING_RELATIVE_RE = re.compile(
-    r"\b(before\s+(?:that|the|your)\s+(?:visit|appointment|follow[\s-]?up)|"
-    r"prior\s+to\s+(?:the|your|that)\s+(?:visit|appointment|follow[\s-]?up)|"
+    r"\b(before\s+(?:that|the|your)\s+(?:[a-z][a-z\-]{1,20}\s+){0,2}(?:visit|appointment|follow[\s-]?up)|"
+    r"prior\s+to\s+(?:the|your|that)\s+(?:[a-z][a-z\-]{1,20}\s+){0,2}(?:visit|appointment|follow[\s-]?up)|"
     r"after\s+discharge|next\s+(?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|"
     r"tomorrow|within\s+\d+\s+(?:hour|hours|hr|hrs|day|days|week|weeks)|"
     r"in\s+\d+\s+(?:hour|hours|day|days|week|weeks|month|months)|"
@@ -40,7 +41,10 @@ SCHEDULING_RELATIVE_RE = re.compile(
     re.IGNORECASE,
 )
 WINDOW_RE = re.compile(
-    r"\b(daily|twice\s+daily|once\s+daily|three\s+times\s+daily|every\s+\d+\s*(?:hours?|hrs?|days?|weeks?)|"
+    r"\b(daily|twice[\s-]+daily|once[\s-]+daily|three\s+times[\s-]+daily|four\s+times[\s-]+daily|"
+    r"once\s+(?:a|per)\s+(?:day|week|month)|twice\s+(?:a|per)\s+(?:day|week|month)|"
+    r"three\s+times\s+(?:a|per)\s+(?:day|week)|weekly|monthly|every\s+(?:other\s+)?day|"
+    r"every\s+(?:morning|evening|night|week|month)|every\s+\d+\s*(?:hours?|hrs?|days?|weeks?|months?)|"
     r"bid|tid|qid|qd|prn|as\s+needed|with\s+food|at\s+bedtime|morning|evening|most\s+days|ongoing)\b",
     re.IGNORECASE,
 )
@@ -58,8 +62,8 @@ HIGH_RISK_MED_RE = re.compile(
     re.IGNORECASE,
 )
 PREREQ_RE = re.compile(
-    r"\b(before\s+(?:that|the|your)\s+(?:visit|appointment|follow[\s-]?up)|"
-    r"prior\s+to\s+(?:the|your|that)\s+(?:visit|appointment|follow[\s-]?up)|"
+    r"\b(before\s+(?:that|the|your)\s+(?:[a-z][a-z\-]{1,20}\s+){0,2}(?:visit|appointment|follow[\s-]?up)|"
+    r"prior\s+to\s+(?:the|your|that)\s+(?:[a-z][a-z\-]{1,20}\s+){0,2}(?:visit|appointment|follow[\s-]?up)|"
     r"bring\s+(?:to|results))\b",
     re.IGNORECASE,
 )
@@ -92,15 +96,17 @@ def parse_timeline_date(text: str | None) -> date | None:
             pass
     parts = raw.split()
     if len(parts) in (2, 3):
+        p0 = re.sub(r"(?<=\d)(?:st|nd|rd|th)$", "", parts[0], flags=re.IGNORECASE)
+        p1 = re.sub(r"(?<=\d)(?:st|nd|rd|th)$", "", parts[1], flags=re.IGNORECASE)
         year = int(parts[2]) if len(parts) == 3 and parts[2].isdigit() else 9999
-        if parts[0].isdigit() and parts[1].lower() in _MONTH_NUM:
+        if p0.isdigit() and p1.lower() in _MONTH_NUM:
             try:
-                return date(year, _MONTH_NUM[parts[1].lower()], int(parts[0]))
+                return date(year, _MONTH_NUM[p1.lower()], int(p0))
             except ValueError:
                 return None
-        if parts[0].lower() in _MONTH_NUM and parts[1].isdigit():
+        if p0.lower() in _MONTH_NUM and p1.isdigit():
             try:
-                return date(year, _MONTH_NUM[parts[0].lower()], int(parts[1]))
+                return date(year, _MONTH_NUM[p0.lower()], int(p1))
             except ValueError:
                 return None
     return None
@@ -173,7 +179,7 @@ def _timing_adjustment(timing_text: str) -> tuple[int, str | None]:
         return 0, f"due in {qty} {unit}"
     if re.search(r"\btomorrow\b|\bthis\s+week\b|\bnext\s+few\s+days\b", timing_text, re.IGNORECASE):
         return 10, "near-term timing"
-    if re.search(r"\b(?:daily|twice\s+daily|every\s+\d+\s+hours?)\b", timing_text, re.IGNORECASE):
+    if re.search(r"\b(?:daily|twice[\s-]+daily|once[\s-]+daily|every\s+(?:morning|evening|night|\d+\s+hours?))\b", timing_text, re.IGNORECASE):
         return 5, "recurring daily schedule"
     if re.search(r"\bmost\s+days\b|\bongoing\b|\blong[\s-]?term\b", timing_text, re.IGNORECASE):
         return -10, "routine ongoing habit"
@@ -308,12 +314,48 @@ def _is_recurring_or_ongoing(enriched: EnrichedTask) -> bool:
     if enriched.date_precision == DatePrecision.exact:
         return False
     if enriched.date_precision == DatePrecision.window:
+        if enriched.category == TaskCategory.appointment and not re.search(
+            r"\b(?:every|weekly|monthly|daily|ongoing)\b", due, re.IGNORECASE
+        ):
+            return False
         return True
     if enriched.category == TaskCategory.lifestyle and re.search(
         r"\b(?:from\s+now\s+on|most\s+days|ongoing|long[\s-]?term)\b", due, re.IGNORECASE
     ):
         return True
     return False
+
+
+_NAMED_VISIT_RE = re.compile(
+    r"\b(?:before|prior\s+to)\s+(?:the|your)\s+([a-z][a-z\s-]{2,25}?)\s+(?:visit|appointment|follow[\s-]?up)\b",
+    re.IGNORECASE,
+)
+_GENERIC_VISIT_LABELS = {"next", "upcoming", "scheduled", "first", "second", "other", "same", "routine"}
+
+
+def match_prerequisite_visit(
+    prereq_text: str,
+    candidate_visits: list[Instruction],
+) -> Instruction | None:
+    """Resolve which follow-up visit a prerequisite belongs to without guessing.
+
+    1. If there is exactly one follow-up in the same document, return it.
+    2. Otherwise, if the prerequisite names a specific visit/clinic (e.g. "before the
+       cardiology visit") and uniquely matches one follow-up's text/quote, return it.
+    """
+    if len(candidate_visits) == 1:
+        return candidate_visits[0]
+    named = _NAMED_VISIT_RE.search(prereq_text)
+    if named:
+        label = named.group(1).strip().casefold()
+        if label and label not in _GENERIC_VISIT_LABELS:
+            matches = [
+                v for v in candidate_visits
+                if re.search(rf"\b{re.escape(label)}\b", f"{v.text} {v.quote}", re.IGNORECASE)
+            ]
+            if len(matches) == 1:
+                return matches[0]
+    return None
 
 
 def build_timeline_and_recurring(
@@ -324,7 +366,7 @@ def build_timeline_and_recurring(
 
     - Exact-dated items are sorted chronologically.
     - Prerequisite items (e.g. "before that visit") are placed immediately BEFORE the
-      earliest follow-up visit while keeping their exact original wording.
+      matching follow-up visit while keeping their exact original wording.
     - Repeating/ongoing items (daily medicine, walking) and conditional emergency
       guidance live in ``recurring_items`` instead of cluttering the timeline.
     """
@@ -358,12 +400,18 @@ def build_timeline_and_recurring(
             for index, pre in enumerate(prerequisites):
                 if index in placed:
                     continue
-                source_docs = {by_id[i].source_doc for i in pre.task.instruction_ids if i in by_id}
-                visits = {
-                    i.id for i in by_id.values()
+                cited_pre = [by_id[i] for i in pre.task.instruction_ids if i in by_id]
+                source_docs = {i.source_doc for i in cited_pre}
+                same_doc_visits = [
+                    i for i in by_id.values()
                     if i.type == InstructionType.follow_up and i.source_doc in source_docs
-                }
-                if len(visits) == 1 and visits <= visit_ids:
+                ]
+                pre_text = " ".join(
+                    [pre.task.title, pre.task.description, pre.task.due or ""]
+                    + [f"{i.text} {i.quote} {i.when or ''}" for i in cited_pre]
+                )
+                target = match_prerequisite_visit(pre_text, same_doc_visits)
+                if target is not None and target.id in visit_ids:
                     timeline.append(TimelineItem(when=pre.task.due, task_title=pre.task.title))
                     placed.add(index)
         timeline.append(TimelineItem(when=enriched.task.due, task_title=enriched.task.title))

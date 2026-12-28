@@ -56,19 +56,42 @@ KNOWN_DRUGS = {
     "fluconazole", "acyclovir", "levothyroxine", "prednisone", "prednisolone", "alendronate",
     "gabapentin", "sertraline", "lithium", "methotrexate", "montelukast", "salbutamol",
     "albuterol", "budesonide", "fluticasone", "cetirizine", "ondansetron", "tramadol",
-    "morphine", "oxycodone",
+    "morphine", "oxycodone", "etoricoxib", "piroxicam", "ketoprofen",
 }
-NSAID_DRUGS = {"ibuprofen", "naproxen", "diclofenac", "ketorolac", "meloxicam", "celecoxib", "indomethacin"}
+NSAID_DRUGS = {
+    "ibuprofen", "naproxen", "diclofenac", "ketorolac", "meloxicam",
+    "celecoxib", "indomethacin", "etoricoxib", "piroxicam", "ketoprofen",
+}
 NEGATIVE_ACTIONS = {"stop", "discontinue", "hold", "pause", "avoid"}
 POSITIVE_ACTIONS = {"start", "begin", "initiate", "continue", "resume", "keep taking"}
 
 LAB_TERM_RE = re.compile(r"\b(hba1c|a1c|inr|creatinine|egfr|potassium|sodium|hemoglobin|wbc|troponin|bnp|tsh)\b", re.IGNORECASE)
 ALLERGY_HEADER_RE = re.compile(r"\ballerg(?:y|ies)\b", re.IGNORECASE)
-RESULT_LINE_RE = re.compile(r"\b(?:lab\s+results?|results?|labs?)\s*:\s*(.+)", re.IGNORECASE)
-NSAID_AVOID_RE = re.compile(
-    r"\b(?:avoid|no|stop|do\s+not\s+take|don't\s+take|never\s+take)\s+nsaids?\b",
+ALLERGY_LINE_RE = re.compile(r"\ballerg(?:y|ies)\s*:\s*([^\n]+)", re.IGNORECASE)
+RESULT_LINE_RE = re.compile(r"\b(?:lab\s+results?|results?|labs?)\s*:\s*([^\n]+)", re.IGNORECASE)
+NO_VALUE_RE = re.compile(
+    r"^(?:none(?:\s+(?:known|reported|documented|recorded|available))?|no\s+known(?:\s+drug|\s+medication)?\s+allerg(?:y|ies)|"
+    r"no\s+results?|n\.?k\.?(?:d\.?)?a\.?|nil|negative|denies|not\s+applicable|n/?a)$",
     re.IGNORECASE,
 )
+NSAID_AVOID_RE = re.compile(
+    r"\b(?:(?:avoid|no|stop|do\s+not\s+take|don't\s+take|never\s+take)\s+(?:all\s+|any\s+|further\s+)?nsaids?|"
+    r"(?<!not\s)(?<!no\s)allergic\s+to\s+(?:[^\n.;]*\b)?nsaids?)\b",
+    re.IGNORECASE,
+)
+_NSAID_WORD_RE = re.compile(r"\bnsaids?\b", re.IGNORECASE)
+_NEG_NSAID_WORD_RE = re.compile(r"\b(?:not|no|denies|negative\s+for)\s+(?:allergic\s+to\s+)?$", re.IGNORECASE)
+
+
+def extract_header_values(text: str, pattern: re.Pattern[str]) -> list[str]:
+    """Extract single-sentence header values (stops at ';', newline, or non-decimal '.')."""
+    values: list[str] = []
+    for match in pattern.finditer(text):
+        raw = match.group(1).strip()
+        snippet = re.split(r";|(?<!\d)\.(?:\s|$)", raw, maxsplit=1)[0].strip().rstrip(".,; ")
+        if snippet:
+            values.append(snippet)
+    return values
 CLINIC_WORD_RE = re.compile(
     r"\b(?:(?P<modifier>[a-z]+)\s+)?(?P<role>clinic|doctor|dr\.?|physician|specialist|cardiolog\w*|diabet\w*|endocrin\w*|nephrol\w*|neurolog\w*|pcp|gp|primary\s+care|hospital|ward|department|nurse)\b",
     re.IGNORECASE,
@@ -161,14 +184,34 @@ def _action_polarity(text: str) -> set[str]:
 
 
 def _drug_polarity(text: str, drug: str) -> set[str]:
-    """Polarity towards one drug: "take <drug>" counts, "avoid <something else>" does not."""
+    """Polarity towards one drug, scoped to clauses that mention it (or 'it' right after)."""
     name = re.escape(drug)
-    about_drug = re.sub(rf"\bavoid\s+(?!(?:taking\s+)?{name}\b)\w+", "", text, flags=re.IGNORECASE)
-    polarity = _action_polarity(about_drug)
-    take = rf"\b(?:take|use)\s+(?:your\s+)?(?:\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|units?)\s+(?:of\s+)?)?{name}\b"
-    for match in re.finditer(take, text, re.IGNORECASE):
-        if not _NEG_ACTION_PREFIX_RE.search(text[max(0, match.start() - 25):match.start()]):
-            polarity.add("positive")
+    drug_re = re.compile(rf"\b{name}\b", re.IGNORECASE)
+    take_re = re.compile(
+        rf"\b(?:take|use)\s+(?:your\s+)?(?:(?:\d{{1,3}}(?:,\d{{3}})+|\d+(?:\.\d+)?)\s*(?:mg|mcg|µg|ug|g|ml|units?|iu)\s+(?:of\s+)?)?{name}\b",
+        re.IGNORECASE,
+    )
+    polarity: set[str] = set()
+    prev_single_drug: str | None = None
+    for clause in re.split(r"[;\n]|(?<!\d),(?!\d)|(?<!\d)[.!?](?:\s|$)|\band\b|\bbut\b", text, flags=re.IGNORECASE):
+        clause = clause.strip()
+        if not clause:
+            continue
+        clause_drugs = extract_drug_names(clause)
+        targets_drug = bool(drug_re.search(clause))
+        if not targets_drug and not clause_drugs and prev_single_drug == drug.lower():
+            if re.search(r"\bit\b", clause, re.IGNORECASE):
+                targets_drug = True
+        if len(clause_drugs) == 1:
+            prev_single_drug = next(iter(clause_drugs))
+        elif clause_drugs:
+            prev_single_drug = None
+        if not targets_drug:
+            continue
+        polarity.update(_action_polarity(clause))
+        for match in take_re.finditer(clause):
+            if not _NEG_ACTION_PREFIX_RE.search(clause[max(0, match.start() - 25):match.start()]):
+                polarity.add("positive")
     return polarity
 
 
@@ -183,7 +226,21 @@ def _extract_dates(text: str) -> set[str]:
     return {_norm_date(m.group(0)) for m in EXACT_DATE_RE.finditer(text)}
 
 
-def _check_medication_contradictions(instructions: list[Instruction]) -> list[dict]:
+def _dedupe_instructions(items: list[Instruction]) -> list[Instruction]:
+    seen: set[tuple[str, str, str, str]] = set()
+    unique: list[Instruction] = []
+    for item in items:
+        key = (item.id, item.source_doc, item.text, item.quote)
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return unique
+
+
+def _check_medication_contradictions(
+    instructions: list[Instruction],
+    all_doc_text: str = "",
+) -> list[dict]:
     issues: list[dict] = []
     by_drug: dict[str, list[Instruction]] = defaultdict(list)
     nsaid_avoid: list[Instruction] = []
@@ -193,8 +250,19 @@ def _check_medication_contradictions(instructions: list[Instruction]) -> list[di
         drugs = extract_drug_names(text)
         for drug in drugs:
             by_drug[drug].append(inst)
-        if NSAID_AVOID_RE.search(text):
+        has_nsaid_allergy_header = any(
+            _NSAID_WORD_RE.search(val) and not NO_VALUE_RE.match(val)
+            for val in extract_header_values(text, ALLERGY_LINE_RE)
+        )
+        if NSAID_AVOID_RE.search(text) or has_nsaid_allergy_header:
             nsaid_avoid.append(inst)
+
+    doc_nsaid_allergy = any(
+        (m := _NSAID_WORD_RE.search(val))
+        and not NO_VALUE_RE.match(val)
+        and not _NEG_NSAID_WORD_RE.search(val[max(0, m.start() - 25):m.start()])
+        for val in extract_header_values(all_doc_text, ALLERGY_LINE_RE)
+    )
 
     # Stop/hold/avoid vs start/continue and dose mismatches on the same drug.
     for drug, items in by_drug.items():
@@ -203,12 +271,13 @@ def _check_medication_contradictions(instructions: list[Instruction]) -> list[di
         pos = [i for i in items if "positive" in _drug_polarity(f"{i.text}. {i.quote}", drug)]
         neg = [i for i in items if "negative" in _drug_polarity(f"{i.text}. {i.quote}", drug)]
         if pos and neg:
-            ids = sorted({i.id for i in pos + neg if i.id})
+            combined = _dedupe_instructions(pos + neg)
+            ids = sorted({i.id for i in combined if i.id})
             issues.append({
                 "kind": "medication_action_conflict",
                 "ids": ids,
                 "message": f"Conflicting instructions for '{drug}': both continue/start and stop/hold/avoid appear.",
-                "evidence": "; ".join(f"{i.id}: {i.text}" for i in pos + neg),
+                "evidence": "; ".join(f"{i.id}: {i.text}" for i in combined),
             })
 
         dose_map: dict[tuple[str, str], list[Instruction]] = defaultdict(list)
@@ -228,17 +297,19 @@ def _check_medication_contradictions(instructions: list[Instruction]) -> list[di
                 "evidence": "; ".join(f"{i.id}: {i.text}" for i in items),
             })
 
-    # Drug-class conflict: "avoid NSAIDs" vs specific NSAID instruction.
-    if nsaid_avoid:
+    # Drug-class conflict: "avoid NSAIDs" / NSAID allergy vs specific NSAID instruction.
+    if nsaid_avoid or doc_nsaid_allergy:
         for drug in NSAID_DRUGS:
             for inst in by_drug.get(drug, []):
-                if "negative" not in _action_polarity(f"{inst.text} {inst.quote}"):
-                    ids = sorted({i.id for i in nsaid_avoid + [inst] if i.id})
+                if "negative" not in _drug_polarity(f"{inst.text}. {inst.quote}", drug):
+                    combined = _dedupe_instructions(nsaid_avoid + [inst])
+                    ids = sorted({i.id for i in combined if i.id})
+                    reason = "avoid NSAIDs" if nsaid_avoid else "NSAID allergy documented"
                     issues.append({
                         "kind": "drug_class_conflict",
                         "ids": ids,
-                        "message": f"Potential NSAID conflict: instructions say avoid NSAIDs but also reference '{drug}'.",
-                        "evidence": "; ".join(f"{i.id}: {i.text}" for i in nsaid_avoid + [inst]),
+                        "message": f"Potential NSAID conflict: notes state {reason} but also reference '{drug}'.",
+                        "evidence": "; ".join(f"{i.id}: {i.text}" for i in combined),
                     })
 
     return issues
@@ -312,7 +383,7 @@ def analyze_consistency(state: AgentState) -> ConsistencyFindings:
             "message": conflict.description,
             "evidence": conflict.description,
         })
-    findings.contradictions.extend(_check_medication_contradictions(state.instructions))
+    findings.contradictions.extend(_check_medication_contradictions(state.instructions, all_doc_text))
     findings.contradictions.extend(_check_followup_date_conflicts(state.instructions))
 
     # 3. Unsupported concrete dates and unresolved relative dates.
@@ -368,9 +439,10 @@ def analyze_consistency(state: AgentState) -> ConsistencyFindings:
 
     # Referenced lab/test results missing values.
     inst_blob = " ".join(f"{i.text} {i.quote}" for i in state.instructions)
-    for result_line in RESULT_LINE_RE.finditer(all_doc_text):
-        snippet = result_line.group(1).strip()
-        if snippet and snippet.casefold() not in inst_blob.casefold():
+    for snippet in extract_header_values(all_doc_text, RESULT_LINE_RE):
+        if NO_VALUE_RE.match(snippet):
+            continue
+        if snippet.casefold() not in inst_blob.casefold():
             findings.missing_info.append({
                 "code": "ESC-003",
                 "ids": [],
@@ -384,7 +456,7 @@ def analyze_consistency(state: AgentState) -> ConsistencyFindings:
                 search_blob = f"{inst.text} {all_doc_text}"
                 for lab_term in dict.fromkeys(t.lower() for t in lab_hits):
                     term_val_re = re.compile(
-                        rf"\b{re.escape(lab_term)}\s*(?:is|of|:|=)?\s*\d+(?:\.\d+)?\s*%?",
+                        rf"\b{re.escape(lab_term)}\s*(?:is|of|:|=|<=|>=|<|>)?\s*\d+(?:\.\d+)?\s*%?",
                         re.IGNORECASE,
                     )
                     if not term_val_re.search(search_blob):

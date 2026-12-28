@@ -19,6 +19,10 @@ def test_classify_date_precision():
     assert classify_date_precision("12 January 2027") == DatePrecision.exact
     assert classify_date_precision("before that visit") == DatePrecision.relative
     assert classify_date_precision("twice daily") == DatePrecision.window
+    assert classify_date_precision("once weekly") == DatePrecision.window
+    assert classify_date_precision("twice a week") == DatePrecision.window
+    assert classify_date_precision("every morning") == DatePrecision.window
+    assert classify_date_precision("monthly") == DatePrecision.window
     assert classify_date_precision(None) == DatePrecision.unspecified
 
 
@@ -160,3 +164,34 @@ def test_from_now_on_does_not_get_urgent_boost_and_timeline_sorts_chronologicall
     assert sweets.priority_level == PriorityLevel.low
     # Chronological timeline order: 10 Jan before 20 Jan; ongoing lifestyle ("from now on") separated out.
     assert [item.task_title for item in updated.timeline] == ["Primary care", "Cardiology"]
+
+
+def test_ordinal_dates_hyphenated_schedule_and_morning_appointment():
+    from datetime import date
+    from workflow.prioritizer import build_timeline_and_recurring, parse_timeline_date
+
+    assert parse_timeline_date("12th January 2027") == date(2027, 1, 12)
+    assert parse_timeline_date("January 12th, 2027") == date(2027, 1, 12)
+    assert classify_date_precision("12th January 2027") == DatePrecision.exact
+
+    state = AgentState(
+        profile=PatientProfile(),
+        documents=[],
+        instructions=[
+            _inst("i1", "follow_up", "See clinic", "morning"),
+            _inst("i2", "medication", "Take Metformin 500 mg", "twice-daily"),
+        ],
+        plan=Plan(
+            tasks=[
+                _task("Clinic", ["i1"], due="morning"),
+                _task("Metformin", ["i2"], due="twice-daily"),
+            ],
+            timeline=[],
+        ),
+    )
+    updated, enriched = prioritize_plan(state)
+    _, recurring = build_timeline_and_recurring(enriched, {i.id: i for i in state.instructions})
+    assert [item.task_title for item in updated.timeline] == ["Clinic"]
+    assert [item.task_title for item in recurring] == ["Metformin"]
+    med = next(e for e in enriched if e.task.title == "Metformin")
+    assert "recurring daily schedule" in med.priority_reason

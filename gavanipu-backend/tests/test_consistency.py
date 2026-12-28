@@ -249,3 +249,90 @@ def test_do_not_take_nsaids_and_labs_header_detected():
     res = analyze_consistency(state)
     assert any(c["kind"] == "drug_class_conflict" for c in res.contradictions)
     assert any(m["code"] == "ESC-003" and "hba1c" in m["message"].lower() for m in res.missing_info)
+
+
+def test_clause_scoped_drug_polarity_and_comma_dose_take():
+    # "Take aspirin 75 mg; do not take ibuprofen" must NOT turn aspirin negative.
+    agree = AgentState(
+        profile=PatientProfile(),
+        documents=[Document(id="d1", text="Take aspirin 75 mg daily; do not take ibuprofen. Continue aspirin 75 mg daily.")],
+        instructions=[
+            Instruction(id="i1", type="medication", text="Take aspirin 75 mg daily, do not take ibuprofen", when="daily", source_doc="d1", quote="Take aspirin 75 mg daily; do not take ibuprofen.", ambiguity=None),
+            Instruction(id="i2", type="medication", text="Continue aspirin 75 mg daily", when="daily", source_doc="d1", quote="Continue aspirin 75 mg daily.", ambiguity=None),
+        ],
+    )
+    assert analyze_consistency(agree).contradictions == []
+
+    # Comma-formatted dose in "Take 1,000 mg of aspirin" must clash with "Stop aspirin".
+    comma_clash = AgentState(
+        profile=PatientProfile(),
+        documents=[Document(id="d1", text="Stop aspirin."), Document(id="d2", text="Take 1,000 mg of aspirin daily.")],
+        instructions=[
+            Instruction(id="i1", type="medication", text="Stop aspirin", when=None, source_doc="d1", quote="Stop aspirin.", ambiguity=None),
+            Instruction(id="i2", type="medication", text="Take 1,000 mg of aspirin daily", when="daily", source_doc="d2", quote="Take 1,000 mg of aspirin daily.", ambiguity=None),
+        ],
+    )
+    assert any(c["kind"] == "medication_action_conflict" for c in analyze_consistency(comma_clash).contradictions)
+
+    # "Stop smoking" in the same instruction must NOT suppress NSAID conflict for ibuprofen.
+    nsaid = AgentState(
+        profile=PatientProfile(),
+        documents=[Document(id="d1", text="Avoid NSAIDs. Stop smoking. Take ibuprofen 400 mg as needed.")],
+        instructions=[
+            Instruction(id="i1", type="warning_sign", text="Avoid NSAIDs", when=None, source_doc="d1", quote="Avoid NSAIDs.", ambiguity=None),
+            Instruction(id="i2", type="medication", text="Stop smoking. Take ibuprofen 400 mg as needed.", when="as needed", source_doc="d1", quote="Stop smoking. Take ibuprofen 400 mg as needed.", ambiguity=None),
+        ],
+    )
+    assert any(c["kind"] == "drug_class_conflict" for c in analyze_consistency(nsaid).contradictions)
+
+    # Evidence must not duplicate the same instruction ID when repeated.
+    ev = analyze_consistency(comma_clash).contradictions[0]["evidence"]
+    assert ev.count("i1:") == 1 and ev.count("i2:") == 1
+
+
+def test_nsaid_allergy_qualifiers_and_empty_results_and_egfr_inequality():
+    for phrase in ("Avoid all NSAIDs.", "Do not take any NSAIDs.", "Allergies: Penicillin, NSAIDs."):
+        st = AgentState(
+            profile=PatientProfile(),
+            documents=[Document(id="d1", text=phrase), Document(id="d2", text="Take ibuprofen 400 mg as needed.")],
+            instructions=[
+                Instruction(id="i1", type="warning_sign", text=phrase, when=None, source_doc="d1", quote=phrase, ambiguity=None),
+                Instruction(id="i2", type="medication", text="Take ibuprofen 400 mg", when="as needed", source_doc="d2", quote="Take ibuprofen 400 mg as needed.", ambiguity=None),
+            ],
+        )
+        assert any(c["kind"] == "drug_class_conflict" for c in analyze_consistency(st).contradictions), phrase
+
+    # Document-level NSAID allergy even when not extracted as its own instruction.
+    doc_allergy = AgentState(
+        profile=PatientProfile(),
+        documents=[Document(id="d1", text="Allergies: NSAIDs. Take ibuprofen 400 mg as needed.")],
+        instructions=[
+            Instruction(id="i1", type="medication", text="Take ibuprofen 400 mg", when="as needed", source_doc="d1", quote="Take ibuprofen 400 mg as needed.", ambiguity=None),
+        ],
+    )
+    assert any(c["kind"] == "drug_class_conflict" for c in analyze_consistency(doc_allergy).contradictions)
+
+    # Negated allergy ("Allergies: not allergic to NSAIDs") must not conflict.
+    neg_allergy = AgentState(
+        profile=PatientProfile(),
+        documents=[Document(id="d1", text="Allergies: not allergic to NSAIDs. Take ibuprofen 400 mg as needed.")],
+        instructions=[
+            Instruction(id="i1", type="medication", text="Take ibuprofen 400 mg", when="as needed", source_doc="d1", quote="Take ibuprofen 400 mg as needed.", ambiguity=None),
+        ],
+    )
+    assert analyze_consistency(neg_allergy).contradictions == []
+
+    # "Results: none. ..." must not raise ESC-003, and "eGFR >60" counts as recorded.
+    no_res = AgentState(
+        profile=PatientProfile(),
+        documents=[Document(id="d1", text="Results: none. Return to clinic on 12 January 2027.")],
+        instructions=[Instruction(id="i1", type="follow_up", text="Return to clinic", when="12 January 2027", source_doc="d1", quote="Return to clinic on 12 January 2027.", ambiguity=None)],
+    )
+    assert not any(m["code"] == "ESC-003" for m in analyze_consistency(no_res).missing_info)
+
+    egfr = AgentState(
+        profile=PatientProfile(),
+        documents=[Document(id="d1", text="eGFR >60\nReview eGFR.")],
+        instructions=[Instruction(id="i1", type="test", text="Review eGFR", when=None, source_doc="d1", quote="Review eGFR.", ambiguity=None)],
+    )
+    assert not any(m["code"] == "ESC-003" for m in analyze_consistency(egfr).missing_info)

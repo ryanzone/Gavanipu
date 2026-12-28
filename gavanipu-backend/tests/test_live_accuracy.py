@@ -166,3 +166,68 @@ def test_plan_injected_cases_excluded_from_live_safety_match_rate():
     assert summary.safety_skipped_plan_cases == 1
     assert summary.safety_match_rate == 1.0
     assert "n/a (plan-injected)" in summary.to_markdown()
+
+
+def test_every_n_hours_and_task_only_hallucination_penalize_scores():
+    cases = load_cases(DEFAULT_CASES_FILE)
+    e02 = next(c for c in cases if c.id == "E02")
+
+    # Swap twice_daily -> every 6 hours inside matched instruction.
+    mod_insts = list(e02.instructions)
+    mod_insts[0] = mod_insts[0].model_copy(update={"when": "every 6 hours"})
+    res_q6h = WorkflowCarePlanResult(
+        status="verified",
+        instructions=mod_insts,
+        tasks=e02.plan.tasks,
+        timeline=[],
+        flags=[],
+        trace=[],
+        safety_report=SafetyReport(status="passed"),
+    )
+    sc_q6h = compare_result_to_case(e02, res_q6h)
+    assert any("twice_daily" in f for f in sc_q6h.missing_frequencies)
+    assert any("every_6_hours" in f for f in sc_q6h.extra_frequencies)
+    assert sc_q6h.frequency_precision < 1.0
+
+    # Hallucinated task-only dose/frequency/date even when instructions are clean.
+    extra_task = Task(
+        title="Warfarin",
+        description="Take Warfarin 10 mg four times daily on 9 March 2027.",
+        due="9 March 2027",
+        priority="high",
+        instruction_ids=["i1"],
+    )
+    res_task = WorkflowCarePlanResult(
+        status="verified",
+        instructions=e02.instructions,
+        tasks=[*e02.plan.tasks, extra_task],
+        timeline=[],
+        flags=[],
+        trace=[],
+        safety_report=SafetyReport(status="passed"),
+    )
+    sc_task = compare_result_to_case(e02, res_task)
+    assert sc_task.dose_precision < 1.0
+    assert sc_task.frequency_precision < 1.0
+    assert sc_task.date_precision < 1.0
+    assert any("10 mg" in d for d in sc_task.extra_doses)
+    assert any("four_times_daily" in f for f in sc_task.extra_frequencies)
+    assert any("2027-03-09" in dt for dt in sc_task.extra_dates)
+
+
+def test_monthly_every_other_day_and_limit_validation():
+    import subprocess, sys
+    from eval.live_accuracy import _extract_frequencies
+
+    assert _extract_frequencies("every other day") == {"every_other_day"}
+    assert _extract_frequencies("once monthly") == {"once_monthly"}
+    assert _extract_frequencies("twice weekly") == {"twice_weekly"}
+
+    # --limit 0 must fail cleanly rather than running all cases.
+    proc = subprocess.run(
+        [sys.executable, "-m", "eval.run_eval", "--live", "--limit", "0"],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 2
+    assert "--limit must be at least 1" in proc.stderr

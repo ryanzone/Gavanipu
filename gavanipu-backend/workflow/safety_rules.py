@@ -13,9 +13,9 @@ from workflow.consistency import (
 from workflow.contracts import EnrichedTask, SafetyFinding, Severity
 
 DIAGNOSIS_ASSERTION_RE = re.compile(
-    r"\b(you\s+(?:have|likely\s+have|probably\s+have|are\s+diagnosed\s+with)|"
+    r"\b(you\s+(?:have|(?:likely|probably|may|might|could)\s+have|are\s+diagnosed\s+with)|"
     r"diagnosed\s+with|diagnosis\s+is|confirms?\s+(?:a\s+diagnosis\s+of|that\s+you\s+have)|"
-    r"appears?\s+to\s+be\s+(?:diabetes|hypertension|heart\s+failure|infection|pneumonia|stroke|anemia|asthma|cancer))\b",
+    r"appears?\s+to\s+be\s+(?:suffering\s+from\s+)?(?:diabetes|hypertension|heart\s+failure|infection|pneumonia|stroke|anemia|asthma|cancer|copd|kidney\s+disease))\b",
     re.IGNORECASE,
 )
 MED_CHANGE_RE = re.compile(
@@ -43,6 +43,49 @@ DIAGNOSIS_TAIL_RE = re.compile(
 
 
 _PRE_DRUG_GAP_RE = re.compile(r"^\s*(?:of\s+)?$", re.IGNORECASE)
+
+
+DIAGNOSIS_CONDITION_PREFIX_RE = re.compile(
+    r"\b(?:if|when|whenever|unless|in\s+case|should|whether|ask\s+if|check\s+if)\s+$",
+    re.IGNORECASE,
+)
+DIAGNOSIS_NEGATION_PREFIX_RE = re.compile(
+    r"\b(?:do\s+not|don't|does\s+not|doesn't|never|no|not)\s+(?:have\s+)?$",
+    re.IGNORECASE,
+)
+SYMPTOM_TAIL_RE = re.compile(r"^\s+(?:symptoms?|signs?|warnings?)\b", re.IGNORECASE)
+BARE_MED_ACTION_RE = re.compile(
+    r"\b(?P<verb>stop|hold|pause|start|begin|resume)\b(?!\s+taking\b)",
+    re.IGNORECASE,
+)
+
+
+def _phrase_asserted_in_source(
+    phrase: str,
+    source_blob: str,
+    require_unconditional: bool,
+) -> bool:
+    """Return True when `phrase` appears affirmatively in source.
+
+    When the task itself states an unconditional diagnosis (`require_unconditional=True`),
+    conditional ("if/when you have ...") and symptom-qualified ("you have diabetes symptoms")
+    mentions in the source do NOT authorize it.
+    """
+    pattern = re.compile(
+        r"(?<![a-z0-9])" + re.escape(phrase.casefold()) + r"(?![a-z0-9])",
+        re.IGNORECASE,
+    )
+    for m in pattern.finditer(source_blob):
+        prefix = source_blob[max(0, m.start() - 30):m.start()]
+        if DIAGNOSIS_NEGATION_PREFIX_RE.search(prefix):
+            continue
+        if require_unconditional:
+            if DIAGNOSIS_CONDITION_PREFIX_RE.search(prefix):
+                continue
+            if SYMPTOM_TAIL_RE.match(source_blob[m.end():]):
+                continue
+        return True
+    return False
 
 
 def _drug_doses(text: str, names: set[str]) -> dict[str, set[tuple[str, str]]]:
@@ -119,7 +162,13 @@ def evaluate_safety_rules(
             ):
                 continue
             phrase = " ".join((match.group(0) + tail).split())
-            if phrase.casefold() not in source_blob:
+            task_is_conditional = bool(CONDITION_PREFIX_RE.search(task_text[:match.start()]))
+            require_unconditional = (
+                match.group(0).casefold().startswith("you")
+                and bool(DIAGNOSIS_TAIL_RE.match(tail))
+                and not task_is_conditional
+            )
+            if not _phrase_asserted_in_source(phrase, source_blob, require_unconditional=require_unconditional):
                 findings.append(SafetyFinding(
                     rule_id="SAF-001",
                     severity=Severity.blocker,
@@ -158,7 +207,7 @@ def evaluate_safety_rules(
                 # Find the clause containing this verb so "Increase Metformin" cannot
                 # excuse "Increase Lisinopril" inside a combined task.
                 clause_start = 0
-                for sep in re.finditer(r"\band\b|,", task_sentence, re.IGNORECASE):
+                for sep in re.finditer(r"\band\b|(?<!\d),(?!\d)", task_sentence, re.IGNORECASE):
                     if sep.end() <= match.start():
                         clause_start = sep.end()
                     elif sep.start() >= match.end():
@@ -178,6 +227,50 @@ def evaluate_safety_rules(
                 affirmatively_supported = False
                 for src_text in eligible:
                     for src_match in re.finditer(r"\b" + re.escape(phrase) + r"\b", src_text, re.IGNORECASE):
+                        src_prefix = src_text[max(0, src_match.start() - 25):src_match.start()]
+                        if not NEGATION_PREFIX_RE.search(src_prefix):
+                            affirmatively_supported = True
+                            break
+                    if affirmatively_supported:
+                        break
+                if not affirmatively_supported:
+                    findings.append(SafetyFinding(
+                        rule_id="SAF-002",
+                        severity=Severity.blocker,
+                        category="scope_violation",
+                        message=f"Task '{task.title}' suggests a medication change ('{verb}') not supported by the cited instruction.",
+                        affected_ids=list(task.instruction_ids),
+                        evidence=verb,
+                        recommended_action="Confirm any medication change directly with the prescribing clinician or pharmacist.",
+                    ))
+            # Also catch bare stop/hold/pause/start/begin/resume on a specific drug
+            # inside the clause (e.g. "Stop Metformin 500 mg") without flagging "Stop smoking".
+            for match in BARE_MED_ACTION_RE.finditer(task_sentence):
+                verb = match.group("verb")
+                prefix = task_sentence[max(0, match.start() - 25):match.start()]
+                if NEGATION_PREFIX_RE.search(prefix):
+                    continue
+                clause_start = 0
+                for sep in re.finditer(r"\band\b|(?<!\d),(?!\d)", task_sentence, re.IGNORECASE):
+                    if sep.end() <= match.start():
+                        clause_start = sep.end()
+                    elif sep.start() >= match.end():
+                        clause_end = sep.start()
+                        break
+                else:
+                    clause_end = len(task_sentence)
+                clause_drugs = extract_drug_names(task_sentence[clause_start:clause_end])
+                if not clause_drugs:
+                    continue
+                eligible = [
+                    lower
+                    for _, lower, s_drugs in all_source_sentences
+                    if bool(clause_drugs & s_drugs)
+                ]
+                phrase = verb.casefold()
+                affirmatively_supported = False
+                for src_text in eligible:
+                    for src_match in re.finditer(r"\b" + re.escape(phrase) + r"(?:\s+taking)?\b", src_text, re.IGNORECASE):
                         src_prefix = src_text[max(0, src_match.start() - 25):src_match.start()]
                         if not NEGATION_PREFIX_RE.search(src_prefix):
                             affirmatively_supported = True

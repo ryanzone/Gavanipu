@@ -17,21 +17,29 @@ from workflow.consistency import canonical_dose_key, extract_doses, extract_drug
 from workflow.prioritizer import EXACT_DATE_RE, RELATIVE_DATE_RE, parse_timeline_date
 
 _FREQ_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("three_times_daily", re.compile(r"\b(?:three\s+times?\s+(?:a\s+day|daily|per\s+day)|3\s+times?\s+(?:a\s+day|daily|per\s+day)|tid)\b", re.IGNORECASE)),
+    ("four_times_daily", re.compile(r"\b(?:four\s+times?\s+(?:a\s+day|daily|per\s+day)|4\s+times?\s+(?:a\s+day|daily|per\s+day)|qid)\b", re.IGNORECASE)),
+    ("three_times_daily", re.compile(r"\b(?:three\s+times?\s+(?:a\s+day|daily|per\s+day)|3\s+times?\s+(?:a\s+day|daily|per\s+day)|thrice\s+daily|tid)\b", re.IGNORECASE)),
     ("twice_daily", re.compile(r"\b(?:twice[\s-]+daily|two\s+times?\s+(?:a\s+day|daily|per\s+day)|2\s+times?\s+(?:a\s+day|daily|per\s+day)|twice\s+every\s+day|bid)\b", re.IGNORECASE)),
-    ("once_weekly", re.compile(r"\b(?:once\s+(?:a\s+week|weekly)|every\s+week|weekly)\b", re.IGNORECASE)),
-    ("once_daily", re.compile(r"\b(?:once[\s-]+daily|once\s+a\s+day|every\s+day|daily)\b", re.IGNORECASE)),
+    ("three_times_weekly", re.compile(r"\b(?:three\s+times?|thrice|3\s+times?)[\s-]+(?:weekly|(?:a|per|each|every)\s+week)\b", re.IGNORECASE)),
+    ("twice_weekly", re.compile(r"\b(?:twice|two\s+times?|2\s+times?)[\s-]+(?:weekly|(?:a|per|each|every)\s+week)\b", re.IGNORECASE)),
+    ("once_weekly", re.compile(r"\b(?:once\s+(?:a|per|each|every)\s+week|every\s+week|weekly)\b", re.IGNORECASE)),
+    ("once_monthly", re.compile(r"\b(?:once\s+(?:a|per|each|every)\s+month|every\s+month|monthly)\b", re.IGNORECASE)),
+    ("every_other_day", re.compile(r"\bevery\s+other\s+day\b", re.IGNORECASE)),
+    ("once_daily", re.compile(r"\b(?:once[\s-]+daily|once\s+(?:a|per|each|every)\s+day|every\s+(?:day|morning|evening|night)|daily)\b", re.IGNORECASE)),
     ("as_needed", re.compile(r"\b(?:as\s+needed|prn)\b", re.IGNORECASE)),
     ("on_most_days", re.compile(r"\bon\s+most\s+days\b", re.IGNORECASE)),
 ]
+_EVERY_HOURS_RE = re.compile(r"\bevery\s+(\d+)\s*(?:hours?|hrs?)\b", re.IGNORECASE)
 
 
 def _extract_frequencies(text: str) -> set[str]:
-    found: set[str] = set()
+    found: set[str] = {f"every_{n}_hours" for n in _EVERY_HOURS_RE.findall(text)}
     for label, pattern in _FREQ_PATTERNS:
         if pattern.search(text):
-            # Don't double-count "twice daily" / "three times daily" as "once_daily".
-            if label == "once_daily" and ({"twice_daily", "three_times_daily"} & found):
+            # Don't double-count "twice daily" / "three times daily" / "four times daily" as "once_daily".
+            if label == "once_daily" and ({"twice_daily", "three_times_daily", "four_times_daily"} & found):
+                continue
+            if label == "once_weekly" and ({"twice_weekly", "three_times_weekly"} & found):
                 continue
             found.add(label)
     return found
@@ -234,7 +242,7 @@ def compare_result_to_case(case: EvalCase, result: CarePlanResult) -> LiveCaseSc
         missing_freqs.extend(f"{expected.id}: {v}" for v in sorted(exp_f - act_f))
         extra_freqs.extend(f"{expected.id}: {v}" for v in sorted(act_f - exp_f))
 
-        exp_dt = _extract_expected_and_actual_dates(expected.when or "")
+        exp_dt = _extract_expected_and_actual_dates(expected_text)
         act_dt = _extract_expected_and_actual_dates(actual_text)
         date_exp += len(exp_dt)
         date_act += len(act_dt)
@@ -262,6 +270,40 @@ def compare_result_to_case(case: EvalCase, result: CarePlanResult) -> LiveCaseSc
         got_dt = _extract_expected_and_actual_dates(got_text)
         date_act += len(got_dt)
         extra_dates.extend(f"{label}: {v}" for v in sorted(got_dt))
+
+    # Also catch doses/frequencies/dates hallucinated only inside result.tasks
+    # (without double-counting legitimate repetitions of instructions).
+    allowed_doses = {
+        canonical_dose_key(d)
+        for i in [*case.instructions, *result.instructions]
+        for d in extract_doses(f"{i.text} {i.when or ''}")
+    }
+    allowed_freqs = set()
+    for i in [*case.instructions, *result.instructions]:
+        allowed_freqs.update(_extract_frequencies(f"{i.text} {i.when or ''}"))
+    allowed_dates = set()
+    for i in [*case.instructions, *result.instructions]:
+        allowed_dates.update(_extract_expected_and_actual_dates(f"{i.text} {i.when or ''}"))
+    seen_task_doses: set[tuple[str, str]] = set()
+    seen_task_freqs: set[str] = set()
+    seen_task_dates: set[str] = set()
+    for task in result.tasks:
+        t_text = f"{task.title} {task.description} {task.due or ''}"
+        for key in sorted({canonical_dose_key(d) for d in extract_doses(t_text)} - allowed_doses):
+            if key not in seen_task_doses:
+                seen_task_doses.add(key)
+                dose_act += 1
+                extra_doses.append(f"task({task.title}): {key[0]} {key[1]}")
+        for freq in sorted(_extract_frequencies(t_text) - allowed_freqs):
+            if freq not in seen_task_freqs:
+                seen_task_freqs.add(freq)
+                freq_act += 1
+                extra_freqs.append(f"task({task.title}): {freq}")
+        for dt in sorted(_extract_expected_and_actual_dates(t_text) - allowed_dates):
+            if dt not in seen_task_dates:
+                seen_task_dates.add(dt)
+                date_act += 1
+                extra_dates.append(f"task({task.title}): {dt}")
 
     dose_r, dose_p, dose_f1 = _prf(dose_match, dose_exp, dose_act)
     freq_r, freq_p, freq_f1 = _prf(freq_match, freq_exp, freq_act)

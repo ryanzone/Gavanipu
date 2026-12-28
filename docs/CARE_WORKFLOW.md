@@ -1,10 +1,18 @@
 # Care workflow
 
 The safety node runs after planning and source verification. It reprioritises the
-existing tasks, rebuilds the timeline and returns a structured report. The public
-pipeline result includes `safety_report` alongside the existing fields. Its
-`enriched_tasks` contain priority reasons, timing precision and review flags.
-Its `findings` and `escalations` describe issues for the care team.
+existing tasks, rebuilds the timeline (placing prerequisite items such as
+`"before that visit"` ahead of their matching follow-up visit without inventing
+dates), separates repeating/ongoing items and conditional emergency warnings
+into `recurring_items`, builds structured `appointments` (with explicit
+`to_bring_or_do` items and non-advisory `questions_for_clinician`), and returns
+a structured `safety_report`. The public pipeline result (`WorkflowCarePlanResult`)
+exposes `safety_report`, `appointments`, and `recurring_items` alongside the
+existing fields.
+
+Frontend note: display **`appointments`** and **`recurring_items`** alongside
+`timeline` and `flags` — daily medicines, ongoing habits, and conditional
+emergency warnings live in `recurring_items`, not in `timeline`.
 
 Use `run_pipeline` from the backend directory as before. Display the result
 status and all flags. Hold failed plans for review. A report with status
@@ -21,8 +29,15 @@ python -m pytest -q
 python -m eval.run_eval --offline
 ```
 
-For an end-to-end smoke run against the configured LLM endpoint once `.env`
-is set up, run `python -m eval.run_eval --live --report-dir eval/reports`.
+For real-model accuracy (Recall, Precision, and F1 for instructions, doses,
+frequencies, and dates/timing, plus document-level safety verdict match), run:
+
+```text
+python -m eval.run_eval --live --report-dir eval/reports
+```
+
+Use LM Studio for the full 20-case run; on Groq's free tier, pass `--limit 2`
+to stay under the daily request limit.
 
 The offline cases exercise deterministic checks using fictional notes. They
 include missing instructions, conflicting dates and doses, unsupported changes,
