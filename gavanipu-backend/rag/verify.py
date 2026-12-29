@@ -13,12 +13,13 @@ FREQUENCIES = [
     (r"(?:once|one time|1 time) (?:a|per|each|every) week|weekly", "1/week"),
     (r"(?:twice|two times|2 times) (?:a|per|each|every) week", "2/week"),
     (r"(?:three times|thrice|3 times) (?:a|per|each|every) week", "3/week"),
-    (r"(?:once|one time|1 time) (?:daily|(?:a|per|each|every) day)", "1/day"),
-    (r"(?:twice|two times|2 times) (?:daily|(?:a|per|each|every) day)|bid", "2/day"),
-    (r"(?:three times|thrice|3 times) (?:daily|(?:a|per|each|every) day)|tid", "3/day"),
+    (r"(?:once|one time|1 time) (?:daily|(?:a|per|each|every) day)|od", "1/day"),
+    (r"(?:twice|two times|2 times) (?:daily|(?:a|per|each|every) day)|bid|bd|bds", "2/day"),
+    (r"(?:three times|thrice|3 times) (?:daily|(?:a|per|each|every) day)|tid|tds", "3/day"),
     (r"(?:four times|4 times) (?:daily|(?:a|per|each|every) day)|qid", "4/day"),
+    (r"morning and (?:night|evening)", "2/day"),
+    (r"morning, afternoon,? and (?:night|evening)", "3/day"),
 ]
-
 
 def frequencies(text):
     text = " ".join(text.lower().replace("-", " ").split())
