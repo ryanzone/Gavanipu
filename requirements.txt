@@ -3,3 +3,7 @@ pydantic
 python-dotenv
 requests
 pytest
+
+fastapi
+uvicorn
+httpx
